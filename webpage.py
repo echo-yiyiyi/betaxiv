@@ -194,8 +194,44 @@ PREPARE = r"""
 """
 
 
-def render(url, pdf_path, timeout=120):
-    """Render `url` to `pdf_path`. Returns page metadata {title, description, author, date}."""
+# A static copy of the prepared page for the reader's "Web" view: no scripts or event handlers,
+# absolute URLs, canvases frozen as images, external links opening in a new tab.
+SNAPSHOT = r"""
+(() => {
+  const live = [...document.querySelectorAll('canvas')].map((c) => { try { return c.toDataURL('image/png'); } catch (e) { return null; } });
+  const d = document.documentElement.cloneNode(true);
+  [...d.querySelectorAll('canvas')].forEach((c, i) => {
+    if (!live[i]) return;
+    const img = document.createElement('img'); img.src = live[i];
+    img.style.cssText = c.style.cssText; img.width = c.width; img.height = c.height; img.className = c.className;
+    c.replaceWith(img);
+  });
+  d.querySelectorAll('script,noscript,base,meta[http-equiv],link[rel=preload][as=script],link[rel=modulepreload],link[rel=manifest],iframe,object,embed').forEach((e) => e.remove());
+  const abs = (u) => { try { return new URL(u, location.href).href; } catch (e) { return u; } };
+  d.querySelectorAll('*').forEach((e) => {
+    for (const a of [...e.attributes]) {
+      if (/^on/i.test(a.name) || (/^(href|src|action|formaction|xlink:href)$/i.test(a.name) && /^\s*javascript:/i.test(a.value))) e.removeAttribute(a.name);
+    }
+  });
+  d.querySelectorAll('[src]').forEach((e) => e.setAttribute('src', abs(e.getAttribute('src'))));
+  d.querySelectorAll('[poster]').forEach((e) => e.setAttribute('poster', abs(e.getAttribute('poster'))));
+  d.querySelectorAll('[srcset]').forEach((e) => e.setAttribute('srcset', e.getAttribute('srcset').split(',').map((part) => { const [u, ...rest] = part.trim().split(/\s+/); return [abs(u), ...rest].join(' '); }).join(', ')));
+  d.querySelectorAll('link[href]').forEach((e) => e.setAttribute('href', abs(e.getAttribute('href'))));
+  d.querySelectorAll('a[href]').forEach((e) => {
+    const h = e.getAttribute('href');
+    if (h.startsWith('#')) return;  // in-page anchors keep working inside the copy
+    e.setAttribute('href', abs(h)); e.setAttribute('target', '_blank'); e.setAttribute('rel', 'noopener');
+  });
+  const fixCss = (css) => css.replace(/url\(\s*(['"]?)(?!data:|https?:|#)([^'")]+)\1\s*\)/g, (m, q, u) => `url(${q}${abs(u)}${q})`);
+  d.querySelectorAll('style').forEach((e) => { e.textContent = fixCss(e.textContent); });
+  d.querySelectorAll('[style]').forEach((e) => e.setAttribute('style', fixCss(e.getAttribute('style'))));
+  return '<!doctype html>\n' + d.outerHTML;
+})()
+"""
+
+
+def render(url, pdf_path, timeout=120, html_path=None):
+    """Render `url` to `pdf_path` (and a static copy to `html_path`). Returns page metadata."""
     chrome = find_chrome()
     if not chrome:
         raise RuntimeError("Saving web pages needs Google Chrome, Chromium or Edge installed (or set CHROME_BIN)")
@@ -229,6 +265,12 @@ def render(url, pdf_path, timeout=120):
         tab.wait_event("Page.loadEventFired", 45)
         time.sleep(1.0)
         meta = tab.js(PREPARE, timeout=timeout) or {}
+        if html_path:
+            html = tab.js(SNAPSHOT, timeout=timeout) or ""
+            if html:
+                with open(html_path + ".part", "w", encoding="utf-8") as f:
+                    f.write(html)
+                os.replace(html_path + ".part", html_path)
         # paper wide enough for the desktop layout; the reader scales pages to fit
         w_in = WIDTH / 96
         res = tab.call("Page.printToPDF", timeout=timeout, printBackground=True, paperWidth=w_in, paperHeight=w_in * 1.3,

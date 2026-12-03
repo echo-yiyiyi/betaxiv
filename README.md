@@ -38,7 +38,9 @@ If chat answers fail with an auth error, run `claude auth login` once and try ag
 ### Save a web page
 Some write-ups are only a blog post or a project page, with no arXiv paper. Paste its URL into the search box and press Enter.
 - betaXiv opens the page in a local headless Chrome (a throwaway profile that never touches your own browser) at desktop width. It scrolls to the bottom so lazy images and scroll-reveal sections load, then prints it with the page's on-screen styles and backgrounds, so the PDF looks like the page in your browser. This takes about 10 to 25 seconds.
-- It then opens like any paper. Reader, highlights, chat, skim and the AI overview all work. The title and description come from the page's metadata, and **Original page ↗** links back to it.
+- It then opens in the **Web** view: the real site, live, with its own scripts, animations and buttons, scrolling on the left as it does in your browser. Select text to quote, highlight or ask about it; highlights are drawn on the page, and citation chips in answers scroll to the quoted sentence. **PDF** shows the saved copy, and **Original page ↗** links back to the site.
+- Chat, skim and the AI overview read the saved copy, so they work like any paper. The title and description come from the page's metadata.
+- The live page is served from the next local port (8788 by default), a separate origin, so its scripts cannot read betaXiv or call its API. Offline, the Web view falls back to a static copy saved alongside the PDF (no scripts).
 - Saving the same URL again refreshes the copy.
 - Pages that need a login, or that load content only as you scroll, may come out incomplete.
 
@@ -137,7 +139,7 @@ Everything is under `./data/`, which git ignores:
 
 To back up, copy the folder. To start over, delete it.
 
-The server listens on `127.0.0.1` only, so it is not reachable from other machines.
+The server listens on `127.0.0.1` only, so it is not reachable from other machines. It also refuses API writes sent from any other origin, so a web page you open (in the Web view or in your browser) cannot change your library.
 
 ## How retrieval and citations work
 
@@ -146,6 +148,7 @@ betaXiv has no vector database and no embeddings. Each paper gets a folder of pl
 ```text
 data/papers/<id>/
   paper.pdf            the paper (from arXiv, a private upload, or a saved web page)
+  page.html            saved web pages only: static copy, used when the live site is unreachable
   paper.txt            full text, split by "=== Page N ===" markers that match the viewer's pages
   paper_structure.md   LaTeX source as readable text, with official section/figure/table numbers
   structure.json       outline for the UI: [{kind, num, title | caption, level}]
@@ -228,8 +231,9 @@ Nothing is shown as verified on the model's word alone.
 server.py      HTTP server, arXiv sync, Claude Code bridge, import
 recommend.py   For You ranking and similar papers
 texsrc.py      Reads section structure from arXiv LaTeX sources
-webpage.py     Saves a web page as a PDF via headless Chrome (DevTools protocol)
-static/        Front end (index.html, app.js, style.css), no build step
+webpage.py     Saves a web page as a PDF (and a static copy) via headless Chrome (DevTools protocol)
+static/        Front end (index.html, app.js, style.css), no build step; bridge.js is injected
+               into live web pages and talks to the reader through postMessage
 data/          Your local library (created on first run, not in git)
 ```
 

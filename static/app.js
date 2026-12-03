@@ -387,8 +387,9 @@ async function jumpToQuote(page, q) {
 document.addEventListener("click", (e) => {
   const b = e.target.closest?.(".cite"); if (!b) return;
   e.preventDefault();
-  if (!+b.dataset.page) return toast(b.title || "Location not found in the PDF", 3000);
-  jumpToQuote(+b.dataset.page, b.dataset.q);
+  const go = () => { if (!+b.dataset.page) return toast(b.title || "Location not found in the PDF", 3000); jumpToQuote(+b.dataset.page, b.dataset.q); };
+  if (state.view === "web" && b.dataset.q) { webJump(b.dataset.q).then((ok) => { if (!ok) go(); }); return; }
+  go();
 });
 
 /* ---------------- SSE over fetch (GET or POST) */
@@ -661,7 +662,7 @@ async function renderPaper(id) {
         <button class="tb ${p.liked ? "on" : ""}" id="like" title="Like">${ICON.like}<span>${p.likes || 0}</span></button>
         <button class="tb ${p.bookmarked ? "on" : ""}" id="bm" data-org title="Bookmark and choose folders">${p.bookmarked ? ICON.bmOn : ICON.bm}</button>
         <button class="tb" id="share" title="Copy link">${ICON.share}</button>
-        <div class="seg" id="viewseg"><button data-view="abstract">Abstract</button><button data-view="paper">Paper</button></div>
+        <div class="seg" id="viewseg"><button data-view="abstract">Abstract</button>${p.has_web ? `<button data-view="web">Web</button><button data-view="paper">PDF</button>` : `<button data-view="paper">Paper</button>`}</div>
         <div class="tb-spacer"></div>
         <div class="pager"><button class="tb" id="prev" title="Previous page">‹</button><input id="pgin" value="1" inputmode="numeric" aria-label="Page"><span id="pgn">/ –</span><button class="tb" id="next" title="Next page">›</button></div>
         <div class="zoomer"><button class="tb" id="zout" title="Zoom out">−</button><button class="tb" id="zreset" title="Fit width"><span id="zl">Fit</span></button><button class="tb" id="zin" title="Zoom in">+</button></div>
@@ -671,6 +672,7 @@ async function renderPaper(id) {
       </div>
       <div class="pdf-scroll" id="pdf"><div class="empty" style="margin:40px auto;max-width:400px;background:var(--bg)">Fetching PDF from arXiv…</div></div>
       <div class="abs-view hidden" id="absview"></div>
+      ${p.has_web ? `<iframe class="web-view hidden" id="webview" title="Web page" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms"></iframe>` : ""}
       <button class="jump-back hidden" id="jump-back">↩ Back to where you were</button>
     </div>
     <div class="resizer" id="resizer"></div>
@@ -707,7 +709,7 @@ async function renderPaper(id) {
   $("#jump-back").onclick = () => { const b = $("#pdf"); b.scrollTo({ top: state.backTop, behavior: "smooth" }); $("#jump-back").classList.add("hidden"); };
   if (!p.status) api.post(`/api/paper/${p.id}/meta`, { status: "reading" }).then((r) => { p.status = r.status; });
   initResizer();
-  setView("paper");
+  setView(p.has_web ? "web" : "paper");
   showPanel(p.chat.messages.length ? "chat" : lsGet("panel") || "chat");
   loadPDF(p.id);
   getStructure();
@@ -716,6 +718,7 @@ async function renderPaper(id) {
 
 function updateBadges() {
   const p = state.paper; if (!p) return;
+  drawWebHighlights();
   const set = (k, n) => { const b = $("#badge-" + k); if (b) { b.textContent = n || ""; b.classList.toggle("on", !!n); } };
   set("notes", p.annotations.length + (p.notes_text?.trim() ? 1 : 0));
   set("comments", p.comments.length);
@@ -751,11 +754,64 @@ function openSideMenu(anchor) {
   orgPop.style.left = Math.max(8, r.right - 220) + "px"; orgPop.style.top = r.bottom + 6 + "px";
 }
 
+/* ---------------- Web view: a saved web page, live with its own scripts, on another local origin.
+   The reader and the page only exchange postMessage (see static/bridge.js). */
+const webWin = () => $("#webview")?.contentWindow;
+const webPost = (m) => { const p = state.paper, w = webWin(); if (w && p?.web_origin) w.postMessage({ bx: 1, ...m }, p.web_origin); };
+function loadWebView(wv) {
+  const p = state.paper;
+  state.webReady = new Promise((r) => (state.webReadyR = r));
+  wv.onload = () => { webPost({ type: "hello" }); drawWebHighlights(); };
+  wv.src = p.web_origin ? `${p.web_origin}/${p.id}` : `/api/web/${p.id}${p.synced_at ? "?v=" + p.synced_at : ""}`;
+}
+let webFindN = 0;
+const webFinds = {};
+async function webJump(q) {
+  if (!webWin() || !state.paper?.web_origin) return false;
+  // the live page may still be loading from its site
+  await Promise.race([state.webReady, new Promise((r) => setTimeout(r, 8000))]);
+  webPost({ type: "hello" });
+  return new Promise((res) => {
+    const id = ++webFindN; webFinds[id] = res;
+    webPost({ type: "find", id, q });
+    setTimeout(() => { if (webFinds[id]) { delete webFinds[id]; res(false); } }, 1500);
+  });
+}
+function drawWebHighlights() {
+  const p = state.paper; if (!p || !$("#webview")) return;
+  webPost({ type: "marks", items: p.annotations.map((a) => ({ id: a.id, color: a.color || "yellow", text: a.text })) });
+}
+const clearSelections = () => { window.getSelection().removeAllRanges(); webPost({ type: "clearsel" }); };
+window.addEventListener("message", async (e) => {
+  const p = state.paper, wv = $("#webview"), m = e.data;
+  if (!p || !wv || e.source !== wv.contentWindow || e.origin !== p.web_origin || !m || m.bx !== 1) return;
+  const fr = wv.getBoundingClientRect();
+  if (m.type === "ready") { state.webReadyR?.(); drawWebHighlights(); }
+  else if (m.type === "found") { webFinds[m.id]?.(m.ok); delete webFinds[m.id]; }
+  else if (m.type === "down") { hideSel(); hideHlPop(); closeOrganizer(); }
+  else if (m.type === "scroll") { hideSel(); hideHlPop(); }
+  else if (m.type === "nosel") hideSel();
+  else if (m.type === "hlclick") { const a = p.annotations.find((x) => x.id === m.id); if (a) showHlPop(a, { clientX: m.x + fr.left, clientY: m.y + fr.top }); }
+  else if (m.type === "sel") {
+    const text = String(m.text || "").replace(/\s+/g, " ").slice(0, 1500); if (!text) return;
+    const t = await getPageTexts(); const loc = t && locateQuote(t, text, 1);
+    state.sel = { text, page: loc?.page || 1, rects: [], web: true };
+    $("#sp-in").value = "";
+    selPop.classList.remove("hidden");
+    const r = m.rect, w = selPop.offsetWidth, h = selPop.offsetHeight;
+    const left = fr.left + r.left + r.width / 2 - w / 2, bottom = fr.top + r.bottom, topEdge = fr.top + r.top;
+    selPop.style.left = Math.max(8, Math.min(left, window.innerWidth - w - 8)) + "px";
+    selPop.style.top = (bottom + h + 12 < window.innerHeight ? bottom + 8 : Math.max(64, topEdge - h - 8)) + "px";
+  }
+});
+
 function setView(v) {
   state.view = v;
   $$("#viewseg button").forEach((b) => b.classList.toggle("on", b.dataset.view === v));
   $("#pdf").classList.toggle("hidden", v !== "paper");
   $("#absview").classList.toggle("hidden", v !== "abstract");
+  const wv = $("#webview");
+  if (wv) { wv.classList.toggle("hidden", v !== "web"); if (v === "web" && !wv.src) loadWebView(wv); }
   $$(".pager,.zoomer").forEach((x) => x.classList.toggle("dim", v !== "paper"));
   if (v === "abstract") renderAbstractView();
 }
@@ -1049,7 +1105,7 @@ document.addEventListener("scroll", (e) => { if (e.target.id === "pdf") hideSel(
 function selSubmit() {
   const s = state.sel; if (!s) return;
   const text = $("#sp-in").value.trim();
-  hideSel(); window.getSelection().removeAllRanges();
+  hideSel(); clearSelections();
   if (state.selMode === "note") { addHighlight(s, "yellow", text).then(() => toast(text ? "Note saved" : "Highlighted")); return; }
   state.quote = s; showPanel("chat");
   sendChat(text || "Explain this passage.");
@@ -1066,7 +1122,7 @@ selPop.onclick = (e) => {
   }
   const btn = e.target.closest("[data-act]"); if (!btn || !state.sel) return;
   const act = btn.dataset.act, s = state.sel;
-  hideSel(); window.getSelection().removeAllRanges();
+  hideSel(); clearSelections();
   if (act === "copy") { navigator.clipboard.writeText(s.text); return toast("Copied"); }
   if (act === "hl") { addHighlight(s, btn.dataset.color); return; }
   state.quote = s;

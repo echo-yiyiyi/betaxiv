@@ -571,7 +571,7 @@ def save_web(url):
     pid = web_id(url)
     d = paper_dir(pid)
     try:
-        meta = webpage.render(url, os.path.join(d, "paper.pdf"))
+        meta = webpage.render(url, os.path.join(d, "paper.pdf"), html_path=os.path.join(d, "page.html"))
     except (OSError, TimeoutError, StopIteration) as e:
         raise RuntimeError("Could not render that page: %s" % e)
     clean = lambda s, k=400: re.sub(r"\s+", " ", htmllib.unescape(str(s or ""))).strip()[:k]
@@ -608,6 +608,67 @@ def save_web(url):
         except OSError:
             pass
     return p
+
+
+# ----------------------------------------------------------------- live web view
+# Saved web pages are shown live, with their own scripts, from a second local port. Being another
+# origin, page scripts cannot read betaXiv or call its API (POSTs from other origins are refused).
+# A small bridge script (static/bridge.js) talks to the reader with postMessage only.
+WEB_PORT = 0
+READER_ORIGINS = []
+BROWSER_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
+
+
+def live_page(pid):
+    """The page's current HTML from its site (or the saved copy when offline), with the bridge injected."""
+    p = load_db()["papers"].get(pid) or {}
+    url = p.get("url")
+    if not url:
+        raise KeyError(pid)
+    html, live = None, True
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA, "Accept": "text/html,*/*", "Accept-Encoding": "identity"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            raw = r.read(20_000_000)
+            cs = r.headers.get_content_charset() or (re.search(rb'<meta[^>]+charset=["\']?([\w-]+)', raw[:4096], re.I) or [None, b"utf-8"])[1].decode()
+            html = raw.decode(cs, "replace")
+            url = r.geturl()
+    except Exception as e:
+        sys.stderr.write("live page %s unavailable (%s), using the saved copy\n" % (url, e))
+        live = False
+        f = os.path.join(paper_dir(pid), "page.html")
+        if not os.path.exists(f):
+            raise
+        html = open(f, encoding="utf-8").read()
+    html = re.sub(r'<meta[^>]+http-equiv=["\']?(content-security-policy|refresh)[^>]*>', "", html, flags=re.I)
+    bridge = open(os.path.join(STATIC, "bridge.js"), encoding="utf-8").read().replace("__BX_PARENTS__", json.dumps(READER_ORIGINS))
+    inject = ("" if re.search(r"<base\s", html, re.I) or not live else '<base href="%s">' % htmllib.escape(url)) + "<script>" + bridge + "</script>"
+    m = re.search(r"<head[^>]*>", html, re.I)
+    return html[:m.end()] + inject + html[m.end():] if m else inject + html
+
+
+class WebViewHandler(SimpleHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def do_GET(self):
+        pid = urllib.parse.urlparse(self.path).path.strip("/")
+        try:
+            data = live_page(safe_id(pid)).encode("utf-8")
+        except Exception:
+            self.send_error(404, "No saved web page with that id")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", "frame-ancestors " + " ".join(READER_ORIGINS))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        self.send_error(405)
 
 
 # ----------------------------------------------------------------- HTTP
@@ -717,6 +778,10 @@ class Handler(SimpleHTTPRequestHandler):
                 d = paper_dir(pid)
                 p = dict(p)
                 p["has_blog"] = os.path.exists(os.path.join(d, "blog.md"))
+                p["has_web"] = bool(p.get("url")) and os.path.exists(os.path.join(d, "page.html"))
+                if p["has_web"] and WEB_PORT:
+                    host = (self.headers.get("Host") or "localhost").rsplit(":", 1)[0]
+                    p["web_origin"] = "http://%s:%d" % (host if host in ("localhost", "127.0.0.1") else "localhost", WEB_PORT)
                 p["comments"] = read_json(os.path.join(d, "comments.json"), [])
                 p["chat"] = read_json(os.path.join(d, "chat.json"), {"messages": []})
                 p["annotations"] = read_json(os.path.join(d, "annotations.json"), [])
@@ -724,6 +789,21 @@ class Handler(SimpleHTTPRequestHandler):
                 nf = os.path.join(d, "notes.md")
                 p["notes_text"] = open(nf).read() if os.path.exists(nf) else ""
                 return self.send_json(p)
+            m = re.fullmatch(r"/api/web/(.+)", path)
+            if m:  # the saved copy of a web page, shown in a sandboxed iframe; scripts can never run in it
+                f = os.path.join(paper_dir(safe_id(m.group(1))), "page.html")
+                if not os.path.exists(f):
+                    return self.send_json({"error": "no saved page"}, 404)
+                with open(f, "rb") as fh:
+                    data = fh.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Content-Security-Policy", "script-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; frame-ancestors 'self'")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                return self.wfile.write(data)
             m = re.fullmatch(r"/api/pdf/(.+)", path)
             if m:
                 pdf = ensure_pdf(safe_id(m.group(1)))
@@ -855,6 +935,10 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
+        o = self.headers.get("Origin")
+        if o and o not in READER_ORIGINS and path != "/api/upload-private":
+            # another site (or a web page shown in the reader) tried to call the API from the browser
+            return self.send_json({"error": "cross-origin request refused"}, 403)
         if path == "/api/upload-private":
             try:
                 return self.upload_private()
@@ -1176,6 +1260,14 @@ def main():
                 print("discover failed:", e)
     threading.Thread(target=auto_discover, daemon=True).start()
     threading.Thread(target=lambda: [probe_model(m) for m in MODE_MODEL], daemon=True).start()
+    global WEB_PORT, READER_ORIGINS
+    READER_ORIGINS = ["http://localhost:%d" % port, "http://127.0.0.1:%d" % port]
+    try:  # saved web pages are shown live from the next port (another origin)
+        web = ThreadingHTTPServer(("127.0.0.1", port + 1), WebViewHandler)
+        WEB_PORT = port + 1
+        threading.Thread(target=web.serve_forever, daemon=True).start()
+    except OSError as e:
+        print("web view port %d unavailable (%s); saved web pages will show their saved copy" % (port + 1, e))
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     print("betaXiv running at http://localhost:%d" % port)
     srv.serve_forever()
