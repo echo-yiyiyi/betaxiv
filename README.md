@@ -57,6 +57,29 @@ Without building the app, you can also double-click **Start betaXiv.command** in
   - *Hot*, *New*, *Most viewed*.
   - "Show fewer papers like this" teaches For You what to skip.
 
+### Browser extension
+Open the arXiv paper you are looking at in betaXiv with one click. It works in Chrome, Edge, Brave and Arc.
+
+To install it:
+1. Open `chrome://extensions` (or `edge://extensions`).
+2. Turn on **Developer mode**.
+3. Click **Load unpacked** and choose the `extension` folder in this repo.
+
+How to use it:
+- **On an arXiv abstract page**:
+  - A floating **Open in betaXiv** button appears at the bottom right.
+  - A **View in betaXiv** link appears in the *Access Paper* list.
+- **Toolbar icon**:
+  - On an arXiv or alphaXiv paper page (abstract, PDF or HTML), it opens that paper.
+  - On any other page, it opens betaXiv and asks whether to save that page.
+- **Right-click an arXiv link** → *Open in betaXiv*.
+- **If betaXiv is not running**, a page tells you how to start it, then continues to the paper once it is up.
+- **Options** (right-click the toolbar icon → *Options*):
+  - The port, if you do not use 8787.
+  - *Open arXiv abstract pages in betaXiv automatically*.
+
+The extension only talks to betaXiv on `localhost`. It sends nothing anywhere else.
+
 ### Save a web page
 Some write-ups are only a blog post or a project page, with no arXiv paper. Paste its URL into the search box and press Enter. It takes about 10 to 25 seconds, then opens like a paper with an **Abstract | Web | PDF** switch.
 - **Web** (the default) is the real site, live: its own scripts, animations and buttons run, and it scrolls on the left as it does in your browser.
@@ -258,6 +281,7 @@ server.py      HTTP server, arXiv sync, Claude Code bridge, import
 betaxiv.sh     Start / stop / restart the server in a tmux session
 *.command      Double-click Start / Stop launchers for macOS Finder
 app/           Source and icon for betaXiv.app (built by ./betaxiv.sh app)
+extension/     Browser extension: open arXiv papers in betaXiv
 recommend.py   For You ranking and similar papers
 texsrc.py      Reads section structure from arXiv LaTeX sources
 webpage.py     Saves a web page as a PDF (and a static copy) via headless Chrome (DevTools protocol)

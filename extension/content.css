@@ -1,0 +1,13 @@
+.betaxiv-open {
+  position: fixed; right: 20px; bottom: 20px; z-index: 2147483000;
+  display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px 0 10px;
+  border: 0; border-radius: 999px; cursor: pointer;
+  background: linear-gradient(135deg, #14a6a0, #1668b0); color: #fff;
+  font: 600 14px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  box-shadow: 0 4px 14px rgba(22, 104, 176, .35), 0 1px 3px rgba(0, 0, 0, .15);
+  transition: transform .15s ease, box-shadow .15s ease;
+}
+.betaxiv-open:hover { transform: translateY(-1px); box-shadow: 0 6px 20px rgba(22, 104, 176, .45), 0 1px 3px rgba(0, 0, 0, .15); }
+.betaxiv-open img { width: 24px; height: 24px; border-radius: 6px; background: #fff; }
+.betaxiv-link { font-weight: 600; }
+@media print { .betaxiv-open { display: none; } }

@@ -417,6 +417,8 @@ async function route() {
   hideSel();
   const im = h.match(/^#\/import\?(.*)$/);
   if (im) return runUrlImport(im[1]);
+  const om = h.match(/^#\/open\?url=(.+)$/);
+  if (om) return openFromUrl(decodeURIComponent(om[1]));
   const m = h.match(/^#\/abs\/(.+)$/);
   if (m) return renderPaper(decodeURIComponent(m[1]));
   if (h === "#/bookmarks") state.filter = "bookmarks";
@@ -424,6 +426,24 @@ async function route() {
   return renderHome();
 }
 window.addEventListener("hashchange", route);
+
+/* #/open?url=…  (used by the browser extension): arXiv / alphaXiv links open the paper; any other page
+   is offered for saving. Saving asks first, because any site could link here. */
+const ARXIV_ID_IN_URL = /(?:arxiv\.org|alphaxiv\.org)\/(?:abs|pdf|html|overview)\/((?:[a-z\-]+(?:\.[A-Z]{2})?\/\d{7})|\d{4}\.\d{4,5})(?:v\d+)?/i;
+async function openFromUrl(url) {
+  const m = url.match(ARXIV_ID_IN_URL);
+  if (m) { location.replace("#/abs/" + m[1]); return; }
+  if (!/^https?:\/\/\S+$/i.test(url)) { location.replace("#/"); return; }
+  history.replaceState(null, "", "#/");
+  await renderHome();
+  const box = document.createElement("div");
+  box.className = "open-ask";
+  box.innerHTML = `<b>Save this web page to betaXiv?</b><div class="muted"></div><div class="row"><button class="btn ghost" data-no>Cancel</button><button class="btn primary" data-yes>Save page</button></div>`;
+  $(".muted", box).textContent = url;
+  document.body.appendChild(box);
+  $("[data-no]", box).onclick = () => box.remove();
+  $("[data-yes]", box).onclick = () => { box.remove(); saveWebPage(url); };
+}
 
 /* ================================================================ HOME */
 // Bookmarks, folders and reading-status lists are your own library: sort it, don't recommend inside it

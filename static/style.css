@@ -467,3 +467,8 @@ kbd { font: 11px Inter; border: 1px solid var(--border); border-radius: 4px; pad
 
 /* saved web pages scroll like the site itself */
 .web-view { flex: 1; width: 100%; border: 0; background: #fff; min-height: 0; }
+
+/* "save this page?" card for links opened from the browser extension */
+.open-ask { position: fixed; z-index: 60; top: 72px; left: 50%; transform: translateX(-50%); width: min(520px, calc(100vw - 32px)); background: var(--bg); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); padding: 14px 16px; display: grid; gap: 6px; }
+.open-ask .muted { color: var(--text-3); font-size: 12.5px; word-break: break-all; }
+.open-ask .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
