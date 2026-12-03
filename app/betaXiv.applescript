@@ -1,26 +1,27 @@
--- betaXiv switch: starts the server if it is off and opens betaXiv; if it is on, offers Open or Stop.
+-- betaXiv control panel: start or stop the server, and show the link to open in your browser.
 -- Built by ./betaxiv.sh app, which fills in the paths below.
 set sh to quoted form of "__BETAXIV_SH__"
 set appURL to "__BETAXIV_URL__"
-try
-	set statusText to do shell script sh & " status"
-	if statusText starts with "betaXiv is running" then
-		set r to button returned of (display dialog "betaXiv is running at " & appURL & "." buttons {"Stop betaXiv", "Open"} default button "Open" with title "betaXiv" with icon (path to resource "applet.icns"))
-		if r is "Stop betaXiv" then
-			do shell script sh & " stop"
-			display notification "Stopped. Open the betaXiv app to start it again." with title "betaXiv"
-			return
-		end if
-	else
-		display notification "Starting…" with title "betaXiv"
-		do shell script sh & " start"
-	end if
+set appIcon to path to resource "applet.icns"
+repeat
 	try
-		-- its own window, like a desktop app
-		do shell script "open -na 'Google Chrome' --args --app=" & quoted form of appURL
-	on error
-		open location appURL
+		set isOn to (do shell script sh & " status") starts with "betaXiv is running"
+		if isOn then
+			set d to display dialog "betaXiv is running. Open this link in your browser:" default answer appURL buttons {"Stop", "Close", "Open in browser"} default button "Open in browser" cancel button "Close" with title "betaXiv" with icon appIcon
+			set r to button returned of d
+			if r is "Open in browser" then
+				open location appURL
+				exit repeat
+			else if r is "Stop" then
+				do shell script sh & " stop"
+			end if
+		else
+			display dialog "betaXiv is stopped." buttons {"Close", "Start"} default button "Start" cancel button "Close" with title "betaXiv" with icon appIcon
+			do shell script sh & " start"
+		end if
+	on error errMsg number errNum
+		if errNum is -128 then exit repeat -- Close
+		display dialog errMsg buttons {"OK"} default button "OK" with title "betaXiv" with icon stop
+		exit repeat
 	end try
-on error errMsg
-	display dialog errMsg buttons {"OK"} default button "OK" with title "betaXiv" with icon stop
-end try
+end repeat

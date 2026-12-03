@@ -37,9 +37,10 @@ If chat answers fail with an auth error, run `claude auth login` once and try ag
 ./betaxiv.sh open      # start if needed, then open the browser
 ```
 
-**Desktop app (macOS).** Run `./betaxiv.sh app` once. It builds **betaXiv.app** in `~/Applications`, puts a shortcut on your Desktop, and you can drag it to the Dock. The app is a switch:
-- If betaXiv is off, clicking the app starts it and opens betaXiv in its own window (Chrome app mode, or your default browser).
-- If it is on, clicking the app asks whether to **Open** it or **Stop betaXiv**.
+**Desktop app (macOS).** Run `./betaxiv.sh app` once. It builds **betaXiv.app** in `~/Applications`, puts a shortcut on your Desktop, and you can drag it to the Dock. The app is a small control panel for the server; betaXiv itself stays in your browser:
+- Off: it says *betaXiv is stopped* with a **Start** button.
+- On: it shows the link (`http://localhost:8787`, selectable so you can copy it), with **Open in browser** and **Stop**.
+- Closing the panel leaves the server as it is.
 
 The app has this folder's path built in, so run `./betaxiv.sh app` again if you move the folder.
 
