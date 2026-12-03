@@ -100,7 +100,7 @@ function bookmarkletCode() {
   const src = String.raw`(async()=>{
 const W=ms=>new Promise(r=>setTimeout(r,ms));
 const RE=/(?:abs|pdf|overview|paper)\/(\d{4}\.\d{4,5})/;
-const box=document.createElement('div');box.style.cssText='position:fixed;z-index:99999;right:16px;bottom:16px;background:#0f766e;color:#fff;padding:10px 14px;border-radius:10px;font:13px system-ui;box-shadow:0 6px 24px rgba(0,0,0,.3)';document.body.appendChild(box);
+const box=document.createElement('div');box.style.cssText='position:fixed;z-index:99999;right:16px;bottom:16px;background:linear-gradient(135deg,#14a6a0,#1668b0);color:#fff;padding:10px 14px;border-radius:10px;font:13px system-ui;box-shadow:0 6px 24px rgba(0,0,0,.3)';document.body.appendChild(box);
 const say=t=>box.textContent='betaXiv: '+t;
 async function scan(doc,win){const ids=new Set(),other=new Set();let last=-1,same=0;for(let i=0;i<60&&same<3;i++){const m=doc.querySelector('main')||doc.body;m.querySelectorAll('a[href]').forEach(a=>{const h=a.getAttribute('href')||'';const x=a.href.match(RE);if(x)ids.add(x[1]);else if(/^\/(abs|private)\//.test(h))other.add(h)});same=(ids.size===last&&(ids.size>0||i>8))?same+1:0;last=ids.size;win.scrollTo(0,1e7);doc.querySelectorAll('main,div,section').forEach(e=>{if(e.scrollHeight>e.clientHeight+40&&/(auto|scroll)/.test(win.getComputedStyle(e).overflowY))e.scrollTop=e.scrollHeight});await W(800)}return{ids:[...ids],other:[...other]}}
 async function scanUrl(u){const f=document.createElement('iframe');f.style.cssText='position:fixed;left:-9999px;top:0;width:1200px;height:900px';f.src=u;document.body.appendChild(f);await new Promise(r=>{f.onload=r;setTimeout(r,20000)});await W(1500);try{return await scan(f.contentDocument,f.contentWindow)}finally{f.remove()}}

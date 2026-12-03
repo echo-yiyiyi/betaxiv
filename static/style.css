@@ -6,9 +6,11 @@
   --text: #18181b;
   --text-2: #52525b;
   --text-3: #8b8b94;
-  --accent: #0f766e;
-  --accent-soft: #e6f4f1;
-  --accent-2: #14958a;
+  --accent: #1670a6;
+  --accent-soft: #e9f3f8;
+  --accent-2: #14a6a0;
+  --brand: linear-gradient(135deg, #ef7d22, #fbb829 32%, #14a6a0 66%, #1668b0);
+  --brand-cool: linear-gradient(135deg, #14a6a0, #1668b0);
   --hl: rgba(255, 214, 10, .38);
   --shadow: 0 1px 2px rgba(0,0,0,.04), 0 4px 16px rgba(0,0,0,.06);
   --radius: 10px;
@@ -18,7 +20,7 @@
   :root {
     --bg: #111113; --bg-soft: #18181b; --bg-hover: #222226; --border: #2a2a30;
     --text: #ececf1; --text-2: #b4b4bd; --text-3: #7d7d87;
-    --accent: #2dd4bf; --accent-soft: #11302c; --accent-2: #5eead4;
+    --accent: #4fb0de; --accent-soft: #10283a; --accent-2: #3cc9bf;
     --shadow: 0 1px 2px rgba(0,0,0,.4), 0 4px 16px rgba(0,0,0,.4);
     --pdf-bg: #0b0b0d;
   }
@@ -42,13 +44,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .search input { flex: 1; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; }
 kbd { font: 11px Inter; border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; color: var(--text-3); }
 .top-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
-.avatar { width: 30px; height: 30px; border-radius: 50%; background: linear-gradient(135deg, var(--accent), #3b82f6); color: #fff; display: grid; place-items: center; font-weight: 600; font-size: 13px; margin-left: 6px; }
+.avatar { width: 30px; height: 30px; border-radius: 50%; background: var(--brand); color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.25); display: grid; place-items: center; font-weight: 600; font-size: 13px; margin-left: 6px; }
 
 .btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); font-weight: 500; font-size: 13px; white-space: nowrap; }
 .btn:hover { background: var(--bg-hover); }
 .btn.ghost { border-color: transparent; background: transparent; }
 .btn.ghost:hover { background: var(--bg-hover); }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary { background: var(--brand-cool); border-color: transparent; color: #fff; }
 .btn.primary:hover { filter: brightness(1.08); }
 .btn.on { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
 .btn:disabled { opacity: .5; cursor: default; }
@@ -98,7 +100,7 @@ kbd { font: 11px Inter; border: 1px solid var(--border); border-radius: 4px; pad
 .page .loading { position: absolute; inset: 0; display: grid; place-items: center; color: #999; font-size: 12px; }
 .textLayer { position: absolute; inset: 0; overflow: hidden; line-height: 1; opacity: 1; text-align: initial; forced-color-adjust: none; transform-origin: 0 0; z-index: 2; }
 .textLayer span, .textLayer br { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
-.textLayer ::selection { background: rgba(15, 118, 110, .25); }
+.textLayer ::selection { background: rgba(22, 112, 166, .25); }
 .textLayer .endOfContent { display: block; position: absolute; inset: 100% 0 0; z-index: -1; cursor: default; user-select: none; }
 .hl-mark { position: absolute; background: var(--hl); mix-blend-mode: multiply; z-index: 1; border-radius: 2px; pointer-events: none; }
 .page .cmark { position: absolute; right: -30px; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 11px; display: grid; place-items: center; cursor: pointer; z-index: 3; }
@@ -160,7 +162,7 @@ kbd { font: 11px Inter; border: 1px solid var(--border); border-radius: 4px; pad
 .composer .box { display: flex; align-items: flex-end; gap: 8px; border: 1px solid var(--border); border-radius: 12px; padding: 8px 8px 8px 12px; background: var(--bg); }
 .composer .box:focus-within { border-color: var(--accent); }
 .composer textarea { flex: 1; border: 0; outline: 0; resize: none; font: inherit; background: transparent; color: var(--text); max-height: 160px; }
-.composer .send { width: 32px; height: 32px; border-radius: 9px; border: 0; background: var(--accent); color: #fff; display: grid; place-items: center; }
+.composer .send { width: 32px; height: 32px; border-radius: 9px; border: 0; background: var(--brand-cool); color: #fff; display: grid; place-items: center; }
 .composer .send:disabled { opacity: .4; }
 .composer .foot { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-3); margin-top: 6px; }
 .composer .foot button { border: 0; background: none; color: var(--text-3); font-size: 11px; }
@@ -327,7 +329,7 @@ kbd { font: 11px Inter; border: 1px solid var(--border); border-radius: 4px; pad
 .pdf-pane { position: relative; }
 .linkLayer { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 .pdf-link { position: absolute; pointer-events: auto; border-radius: 2px; }
-.pdf-link:hover { background: rgba(15, 118, 110, .14); outline: 1px solid rgba(15, 118, 110, .4); }
+.pdf-link:hover { background: rgba(22, 112, 166, .12); outline: 1px solid rgba(22, 112, 166, .4); }
 .jump-back { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); border: 0; border-radius: 999px; padding: 8px 16px; background: #18181b; color: #fff; font-size: 12.5px; box-shadow: 0 6px 20px rgba(0,0,0,.25); z-index: 10; }
 /* abstract view */
 .abs-view { flex: 1; overflow: auto; background: var(--bg); }
@@ -401,7 +403,7 @@ kbd { font: 11px Inter; border: 1px solid var(--border); border-radius: 4px; pad
 .sel-pop .sp-modes button.on { background: #3f3f46; color: #fff; }
 #sp-in { flex: 1; min-width: 0; height: 30px; border: 0; outline: 0; border-radius: 7px; background: #27272a; color: #fafafa; padding: 0 10px; font: inherit; font-size: 13px; }
 #sp-in::placeholder { color: #8b8b94; }
-.sel-pop .sp-send { background: #0f766e; color: #fff; width: 30px; height: 30px; padding: 0; }
+.sel-pop .sp-send { background: var(--brand-cool); color: #fff; width: 30px; height: 30px; padding: 0; }
 .sel-pop .sp-send:hover { background: #14958a; }
 .sp-acts { border-top: 1px solid #2e2e33; padding-top: 4px; }
 @media (max-width: 1000px) { .paper { --right-w: 360px; } }

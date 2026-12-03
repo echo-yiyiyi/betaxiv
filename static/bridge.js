@@ -41,7 +41,7 @@
   };
 
   const style = document.createElement("style");
-  style.textContent = `::highlight(bx-hit){background:rgba(20,184,166,.45)} ::highlight(bx-yellow){background:rgba(247,214,74,.55)}
+  style.textContent = `::highlight(bx-hit){background:rgba(22,112,166,.3)} ::highlight(bx-yellow){background:rgba(247,214,74,.55)}
     ::highlight(bx-green){background:rgba(126,217,155,.55)} ::highlight(bx-blue){background:rgba(124,184,245,.55)} ::highlight(bx-pink){background:rgba(245,154,192,.55)}`;
   (document.head || document.documentElement).appendChild(style);
 
