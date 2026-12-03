@@ -10,6 +10,7 @@ The AI is your own local [Claude Code](https://claude.com/claude-code) CLI. beta
 - Python 3.9 or newer (standard library only, nothing to `pip install`)
 - Claude Code installed and signed in. Check with `claude --version`.
 - A modern browser. PDF.js, marked and KaTeX load from a CDN, so the first page load needs internet.
+- Optional: Google Chrome, Chromium, Edge or Brave, only for saving web pages (see below).
 
 ## Quick start
 
@@ -29,11 +30,19 @@ If chat answers fail with an auth error, run `claude auth login` once and try ag
 
 ### Find and add papers
 - **Search box**: type keywords, or paste an arXiv ID or URL (`2402.00838`, `https://arxiv.org/abs/2402.00838`) to open that paper directly.
+- **Web pages**: paste any other URL (a blog post, a project page with no paper) and press Enter. See [Save a web page](#save-a-web-page).
 - **Sync** (top bar): fetch papers from arXiv by ID, URL or search query.
 - **Explore**:
   - *For You*: ranked from what you save, read and like.
   - *Hot*, *New*, *Most viewed*.
   - "Show fewer papers like this" teaches For You what to skip.
+
+### Save a web page
+Some write-ups are only a blog post or a project page, with no arXiv paper. Paste its URL into the search box and press Enter.
+- betaXiv renders the page with a local headless Chrome (in a throwaway profile that never touches your own browser) and saves it as a PDF. This takes about 10 to 20 seconds.
+- It then opens like any paper. Reader, highlights, chat, skim and the AI overview all work. The title and description come from the page's metadata, and **Original page ↗** links back to it.
+- Saving the same URL again refreshes the copy.
+- Pages that need a login, or that load content only as you scroll, may come out incomplete.
 
 ### Read a paper
 Click a paper to open the reader.
@@ -116,6 +125,7 @@ https://arxiv.org/abs/2501.00656
 |---|---|---|
 | `CLAUDE_MODEL` | Claude Code's default | Model for *Smart* mode, e.g. `opus` or a full model ID |
 | `CLAUDE_BIN` | `claude` | Path to the Claude Code executable |
+| `CHROME_BIN` | auto-detected | Chrome, Chromium or Edge used to save web pages |
 
 ```bash
 CLAUDE_MODEL=opus python3 server.py --port 8787

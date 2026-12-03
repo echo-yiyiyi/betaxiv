@@ -25,6 +25,10 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import recommend
 import unicodedata
 import texsrc
+import html as htmllib
+import shutil
+import tempfile
+import uuid
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(ROOT, "static")
@@ -554,6 +558,100 @@ def run_claude_stream(pid, prompt, system, session_id=None, model=None, add_dirs
     yield ("done", None)
 
 
+# ----------------------------------------------------------------- web pages
+# A blog post or project page with no paper behind it is saved as a PDF (rendered by a
+# local headless Chrome/Chromium/Edge), so the reader, chat, skim and overview all work on it.
+CHROME_CANDIDATES = [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+    "google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge",
+    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+]
+
+
+def find_chrome():
+    for c in [os.environ.get("CHROME_BIN", "")] + CHROME_CANDIDATES:
+        if c and (os.path.isfile(c) or shutil.which(c)):
+            return c if os.path.isfile(c) else shutil.which(c)
+    return None
+
+
+def web_id(url):
+    return "ax-" + str(uuid.uuid5(uuid.NAMESPACE_URL, url))
+
+
+def _meta(dom, *names):
+    for n in names:
+        m = re.search(r'<meta[^>]+(?:property|name)=["\']%s["\'][^>]*>' % re.escape(n), dom, re.I)
+        if m:
+            c = re.search(r'content=["\']([^"\']*)', m.group(0), re.I)
+            if c and c.group(1).strip():
+                return htmllib.unescape(c.group(1)).strip()
+    return ""
+
+
+def save_web(url):
+    u = urllib.parse.urlparse(url)
+    if u.scheme not in ("http", "https") or not u.netloc:
+        raise ValueError("Only http(s) web pages can be saved")
+    chrome = find_chrome()
+    if not chrome:
+        raise RuntimeError("Saving web pages needs Google Chrome, Chromium or Edge installed (or set CHROME_BIN)")
+    pid = web_id(url)
+    d = paper_dir(pid)
+    prof = tempfile.mkdtemp(prefix="betaxiv-chrome-")  # own profile: never touches the user's browser
+    base = [chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
+            "--no-default-browser-check", "--user-data-dir=" + prof, "--virtual-time-budget=12000"]
+    try:
+        dom = subprocess.run(base + ["--dump-dom", url], capture_output=True, text=True, timeout=90).stdout
+        part = os.path.join(d, "paper.pdf.part")
+        subprocess.run(base + ["--no-pdf-header-footer", "--print-to-pdf=" + part, url],
+                       capture_output=True, timeout=120)
+        if not os.path.exists(part) or os.path.getsize(part) < 1000:
+            raise RuntimeError("Chrome could not render that page")
+        os.replace(part, os.path.join(d, "paper.pdf"))
+    finally:
+        shutil.rmtree(prof, ignore_errors=True)
+    clean = lambda s, k=400: re.sub(r"\s+", " ", htmllib.unescape(str(s or ""))).strip()[:k]
+    t = re.search(r"<title[^>]*>(.*?)</title>", dom or "", re.S | re.I)
+    title = clean(_meta(dom, "og:title", "twitter:title") or (t.group(1) if t else "") or u.netloc + u.path)
+    authors = [clean(a, 120) for a in re.split(r"\s*(?:,|;| and |·)\s*", _meta(dom, "author", "article:author", "citation_author")) if clean(a, 120)][:30]
+    date = _meta(dom, "article:published_time", "citation_publication_date", "date", "og:updated_time")
+    try:
+        date = time.strftime("%Y-%m-%dT00:00:00Z", time.strptime(date[:10], "%Y-%m-%d"))
+    except ValueError:
+        date = time.strftime("%Y-%m-%dT00:00:00Z")
+    host = u.netloc.lower().removeprefix("www.")
+    with _lock:
+        db = load_db()
+        old = db["papers"].get(pid, {})
+        p = {"id": pid, "version": "", "title": title, "abstract": clean(_meta(dom, "og:description", "description", "twitter:description"), 4000),
+             "authors": authors, "published": date, "updated": date, "categories": ["web"], "primary": "web",
+             "comment": "Web page saved from " + host, "local": True, "url": url}
+        for k in KEEP_FIELDS:
+            if k in old:
+                p[k] = old[k]
+        p.setdefault("likes", 0)
+        p.setdefault("views", 0)
+        p.setdefault("added_at", int(time.time()))
+        p.setdefault("tags", [])
+        p.setdefault("folders", [])
+        p["source"] = "library"
+        p["bookmarked"] = True
+        p["synced_at"] = int(time.time())
+        db["papers"][pid] = p
+        save_db(db)
+    for stale in ("paper.txt", "skim.json", "blog.md"):  # re-saving a page refreshes what was derived from it
+        try:
+            os.remove(os.path.join(d, stale))
+        except OSError:
+            pass
+    return p
+
+
 # ----------------------------------------------------------------- HTTP
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
@@ -808,6 +906,12 @@ class Handler(SimpleHTTPRequestHandler):
                 search = body.get("query") or (None if ids else DEFAULT_SYNC_QUERY)
                 found = sync(search=search, ids=ids or None, max_results=int(body.get("max", 30)), tag=body.get("tag"))
                 return self.send_json({"synced": len(found), "ids": [p["id"] for p in found]})
+            if path == "/api/add-web":
+                try:
+                    p = save_web(str(body.get("url", "")).strip())
+                except (ValueError, RuntimeError, subprocess.TimeoutExpired) as e:
+                    return self.send_json({"error": str(e)}, 400)
+                return self.send_json({"ok": True, "id": p["id"], "title": p["title"]})
             if path == "/api/import":
                 fmap = parse_library(body.get("text", ""), (body.get("folder") or "").strip() or None)
                 for extra in body.get("extra_ids") or []:  # library papers that sit in no folder

@@ -26,7 +26,10 @@ function authorsShort(a) { return a.length > 4 ? a.slice(0, 3).join(", ") + `, +
 const ARXIV_RE = /(\d{4}\.\d{4,5})(v\d+)?/;
 // private uploads imported from alphaXiv have ids like "ax-<uuid>" and no arXiv page
 const isLocal = (p) => String(p?.id || p).startsWith("ax-");
-const idLabel = (p) => (isLocal(p) ? "Private upload" : `arXiv:${p.id}${p.version || ""}`);
+const webHost = (p) => { try { return new URL(p.url).host.replace(/^www\./, ""); } catch { return ""; } };
+const idLabel = (p) => (p?.url ? `🌐 ${webHost(p)}` : isLocal(p) ? "Private upload" : `arXiv:${p.id}${p.version || ""}`);
+const srcLabel = (p) => (p?.url ? `🌐 ${esc(webHost(p))}` : isLocal(p) ? "🔒 Private upload" : `arXiv:${p.id}`);
+const extLink = (p, cls) => (p.url ? `<a class="${cls}" href="${esc(p.url)}" target="_blank" rel="noopener" data-ext>Original page ↗</a>` : isLocal(p) ? "" : `<a class="${cls}" href="https://arxiv.org/abs/${p.id}" target="_blank" rel="noopener" data-ext>arXiv ↗</a>`);
 const authorLink = (p, a, cls, inner) => isLocal(p) ? `<span class="${cls}">${inner}</span>` : `<a class="${cls}" target="_blank" rel="noopener" href="https://arxiv.org/a/${encodeURIComponent(a.split(" ").pop().toLowerCase())}">${inner}</a>`;
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
@@ -497,7 +500,7 @@ function drawFeed() {
   feed.innerHTML = list.map((p) => `
     <article class="card" data-id="${p.id}">
       <div>
-        <div class="meta">${p.status ? `<span class="status ${p.status}">${STATUS[p.status]}</span>` : ""}<span class="tag prim">${esc(p.primary)}</span>${p.categories.filter((c) => c !== p.primary).slice(0, 2).map((c) => `<span class="tag">${esc(c)}</span>`).join("")}<span>${fmtDate(p.published)}</span><span>· ${isLocal(p) ? "🔒 Private upload" : `arXiv:${p.id}`}</span>
+        <div class="meta">${p.status ? `<span class="status ${p.status}">${STATUS[p.status]}</span>` : ""}<span class="tag prim">${esc(p.primary)}</span>${p.categories.filter((c) => c !== p.primary).slice(0, 2).map((c) => `<span class="tag">${esc(c)}</span>`).join("")}<span>${fmtDate(p.published)}</span><span>· ${srcLabel(p)}</span>
           ${(p.folders || []).map((f) => `<span class="fchip">📁 ${esc(f)}</span>`).join("")}${(p.tags || []).filter((t) => t !== "olmo").map((t) => `<span class="tagchip">#${esc(t)}</span>`).join("")}</div>
         <h2>${esc(p.title)}</h2>
         <div class="authors">${esc(authorsShort(p.authors))}</div>
@@ -508,7 +511,7 @@ function drawFeed() {
           <button class="btn ghost ${p.bookmarked ? "on" : ""}" data-bm>${p.bookmarked ? "★ Saved" : "☆ Save"}</button>
           <button class="btn ghost" data-org>📁 Organize</button>
           <span class="btn ghost" style="cursor:default">👁 ${p.views || 0}</span>
-          ${isLocal(p) ? "" : `<a class="btn ghost" href="https://arxiv.org/abs/${p.id}" target="_blank" data-ext>arXiv ↗</a>`}
+          ${extLink(p, "btn ghost")}
           ${p.rec ? `<button class="btn ghost" data-dismiss title="Show fewer papers like this">✕ Not interested</button>` : ""}
         </div>
       </div>
@@ -914,7 +917,7 @@ function tabNotes() {
   });
   const ex = $("#exp-notes");
   if (ex) ex.onclick = () => {
-    const md = `# ${p.title}\n\n${isLocal(p) ? "Private upload" : `arXiv:${p.id} — https://arxiv.org/abs/${p.id}`}\n\n${p.notes_text ? p.notes_text + "\n\n" : ""}` + list.map((a) => `> ${a.text}\n> — p.${a.page}\n\n${a.note ? a.note + "\n\n" : ""}`).join("");
+    const md = `# ${p.title}\n\n${p.url ? p.url : isLocal(p) ? "Private upload" : `arXiv:${p.id} — https://arxiv.org/abs/${p.id}`}\n\n${p.notes_text ? p.notes_text + "\n\n" : ""}` + list.map((a) => `> ${a.text}\n> — p.${a.page}\n\n${a.note ? a.note + "\n\n" : ""}`).join("");
     navigator.clipboard.writeText(md).then(() => toast("Notes copied as Markdown"));
   };
 }
@@ -1029,10 +1032,10 @@ function abstractPointers(abs, t) {
 async function renderAbstractView() {
   const p = state.paper, el = $("#absview"); if (!el) return;
   el.innerHTML = `<div class="abs-inner">
-    <div class="meta"><span class="tag prim">${esc(p.primary)}</span>${p.categories.filter((c) => c !== p.primary).slice(0, 3).map((c) => `<span class="tag">${esc(c)}</span>`).join("")}<span>${idLabel(p)}</span><span>· ${isLocal(p) ? "Uploaded" : "Submitted"} ${fmtDate(p.published)}</span></div>
+    <div class="meta"><span class="tag prim">${esc(p.primary)}</span>${p.categories.filter((c) => c !== p.primary).slice(0, 3).map((c) => `<span class="tag">${esc(c)}</span>`).join("")}<span>${idLabel(p)}</span><span>· ${p.url ? "Published" : isLocal(p) ? "Uploaded" : "Submitted"} ${fmtDate(p.published)}</span></div>
     <h1>${esc(p.title)}</h1>
     <div class="authors-line">${p.authors.map((a) => authorLink(p, a, "author", esc(a))).join("")}</div>
-    <div class="abs-actions"><button class="btn primary" id="view-paper">View paper</button><button class="btn" data-org id="abs-org">📁 Organize</button>${isLocal(p) ? "" : `<a class="btn" target="_blank" rel="noopener" href="https://arxiv.org/abs/${p.id}">arXiv ↗</a>`}</div>
+    <div class="abs-actions"><button class="btn primary" id="view-paper">View paper</button><button class="btn" data-org id="abs-org">📁 Organize</button>${extLink(p, "btn")}</div>
     <h3>Abstract</h3><p class="abs-text" id="abs-text">${esc(p.abstract)}</p>
     ${p.comment ? `<div class="muted" style="font-size:12.5px">${esc(p.comment)}</div>` : ""}
     <div id="toc"></div>
@@ -1103,7 +1106,7 @@ async function streamBlog(regen) {
 function panelInfo() {
   const p = state.paper; const tab = $("#tab");
   tab.innerHTML = `<div class="info">
-    <div class="info-sec"><div class="muted">${isLocal(p) ? "Uploaded" : "Submitted"} ${fmtDate(p.published)} · ${isLocal(p) ? "🔒 Private upload" : `${esc(p.primary)} · ${idLabel(p)}`}</div>
+    <div class="info-sec"><div class="muted">${p.url ? "Published" : isLocal(p) ? "Uploaded" : "Submitted"} ${fmtDate(p.published)} · ${isLocal(p) ? srcLabel(p) : `${esc(p.primary)} · ${idLabel(p)}`}</div>
       <div class="chips">${p.authors.slice(0, 12).map((a) => authorLink(p, a, "pchip", `<span class="av-s">${esc(a[0])}</span>${esc(a)}`)).join("")}${p.authors.length > 12 ? `<span class="pchip more" id="more-auth">+${p.authors.length - 12} more</span>` : ""}</div></div>
     <div class="info-sec"><div class="org-line" id="org-line"></div><button class="btn" data-org id="info-org">📁 Organize</button></div>
     <div class="info-sec links" id="info-links">${isLocal(p) ? "" : `<a target="_blank" rel="noopener" href="https://arxiv.org/abs/${p.id}">arXiv abstract ↗</a>`}<a href="/api/pdf/${p.id}" target="_blank">PDF ↗</a></div>
@@ -1362,14 +1365,23 @@ const search = $("#search");
 search.oninput = () => { state.q = search.value; if (!location.hash.startsWith("#/abs/")) drawFeed(); };
 search.onkeydown = (e) => {
   if (e.key !== "Enter") return;
-  const m = search.value.match(ARXIV_RE);
+  const m = search.value.match(ARXIV_RE), url = search.value.trim();
   if (m) { location.hash = "#/abs/" + m[1]; search.value = ""; state.q = ""; }
+  else if (/^https?:\/\/\S+$/i.test(url)) saveWebPage(url);
   else if (location.hash.startsWith("#/abs/")) location.hash = "#/";
 };
 document.addEventListener("keydown", (e) => {
   if (e.key === "/" && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); search.focus(); }
   if (e.key === "Escape") { hideSel(); $("#modal").classList.add("hidden"); }
 });
+// A blog post or project page with no arXiv paper: the server saves it as a PDF and it opens like any paper
+async function saveWebPage(url) {
+  search.value = ""; state.q = ""; search.blur();
+  toast("Saving the web page… (about 20 seconds)");
+  const r = await api.post("/api/add-web", { url });
+  if (r.error) return toast(r.error);
+  toast(`Saved “${r.title}”`); location.hash = "#/abs/" + r.id;
+}
 function openSync() { $("#modal").classList.remove("hidden"); $("#sync-status").textContent = ""; $("#sync-ids").focus(); }
 $("#btn-sync").onclick = openSync;
 $("#sync-cancel").onclick = () => $("#modal").classList.add("hidden");
