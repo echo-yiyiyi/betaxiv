@@ -40,11 +40,13 @@ const HL_COLORS = { yellow: "#f7d64a", green: "#7ed99b", blue: "#7cb8f5", pink: 
 
 /* ---------------- organizer popover: status, folders, tags */
 const orgPop = $("#org-pop");
-async function openOrganizer(p, anchor, onChange) {
+async function openOrganizer(p, anchor, onChange, onBm) {
+  orgPop._onBm = onBm;
   const folders = await api.get("/api/folders");
   const draw = (focusNew) => {
     const st = $(".flist", orgPop)?.scrollTop || 0;
     orgPop.innerHTML = `
+      <button class="org-bm ${p.bookmarked ? "on" : ""}" data-bmt>${p.bookmarked ? "★ Bookmarked" : "☆ Bookmark"}</button>
       <h5>Reading status</h5>
       <div class="seg">${[["", "None"], ...Object.entries(STATUS)].map(([k, v]) => `<button data-s="${k}" class="${(p.status || "") === k ? "on" : ""}">${v}</button>`).join("")}</div>
       <h5>Folders</h5>
@@ -53,6 +55,10 @@ async function openOrganizer(p, anchor, onChange) {
       <h5>Tags</h5>
       <input type="text" id="org-tags" placeholder="comma separated, e.g. pretraining, data" value="${esc((p.tags || []).join(", "))}">`;
     $$("[data-s]", orgPop).forEach((b) => (b.onclick = () => save({ status: b.dataset.s })));
+    $("[data-bmt]", orgPop).onclick = async () => {
+      const r = await api.post(`/api/paper/${p.id}/bookmark`); Object.assign(p, r); draw(); orgPop._changed = true;
+      toast(r.bookmarked ? "Bookmarked" : "Bookmark removed"); orgPop._onBm?.(p);
+    };
     $$("[data-f]", orgPop).forEach((cb) => (cb.onchange = () => save({ folders: $$("[data-f]", orgPop).filter((x) => x.checked).map((x) => x.dataset.f) })));
     $("#org-newf").onkeydown = (e) => {
       const v = e.target.value.trim(); if (e.key !== "Enter" || !v) return;
@@ -63,16 +69,26 @@ async function openOrganizer(p, anchor, onChange) {
     const fl = $(".flist", orgPop);
     if (focusNew) { fl.scrollTop = fl.scrollHeight; $("#org-newf").focus(); } else fl.scrollTop = st;
   };
-  const save = async (patch, focusNew) => { const r = await api.post(`/api/paper/${p.id}/meta`, patch); Object.assign(p, r); draw(focusNew); orgPop._changed = true; };
+  const save = async (patch, focusNew) => {
+    if (patch.folders?.length && !p.bookmarked) { Object.assign(p, await api.post(`/api/paper/${p.id}/bookmark`)); orgPop._onBm?.(p); }
+    const r = await api.post(`/api/paper/${p.id}/meta`, patch); Object.assign(p, r); draw(focusNew); orgPop._changed = true; };
   orgPop._changed = false; orgPop._onClose = () => orgPop._changed && onChange && onChange(p);
   draw();
-  const r = anchor.getBoundingClientRect();
+  orgPop._anchor = anchor;
   orgPop.classList.remove("hidden");
-  orgPop.style.left = Math.min(r.left, window.innerWidth - 290) + "px";
-  orgPop.style.top = Math.max(8, Math.min(r.bottom + 6, window.innerHeight - orgPop.offsetHeight - 10)) + "px";
+  placeOrganizer();
 }
-// the popover is fixed on screen, so close it when the page scrolls instead of leaving it floating over other cards
-document.addEventListener("scroll", (e) => { if (!orgPop.contains(e.target)) closeOrganizer(); }, true);
+function placeOrganizer() {
+  const a = orgPop._anchor; if (!a || orgPop.classList.contains("hidden")) return;
+  const r = a.getBoundingClientRect();
+  // the button scrolled away or was re-rendered: the popover has nothing to point at any more
+  if (!a.isConnected || r.bottom < 0 || r.top > window.innerHeight) return closeOrganizer();
+  orgPop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 290)) + "px";
+  const below = r.bottom + 6, h = orgPop.offsetHeight;
+  orgPop.style.top = (below + h < window.innerHeight - 8 ? below : Math.max(8, r.top - h - 6)) + "px";
+}
+// the popover is fixed on screen, so it follows its button while the page scrolls
+document.addEventListener("scroll", (e) => { if (!orgPop.contains(e.target)) placeOrganizer(); }, true);
 function closeOrganizer() { if (orgPop.classList.contains("hidden")) return; orgPop.classList.add("hidden"); orgPop._onClose?.(); }
 document.addEventListener("mousedown", (e) => { if (!e.target.closest?.("#org-pop,[data-org]")) closeOrganizer(); });
 
@@ -559,7 +575,14 @@ function drawFeed() {
     c.onclick = (e) => { if (!e.target.closest("button,a")) location.hash = "#/abs/" + id; };
     const find = () => list.find((x) => x.id === id);
     $("[data-like]", c).onclick = async () => { await api.post(`/api/paper/${id}/like`); renderHome(); };
-    $("[data-bm]", c).onclick = async () => { await api.post(`/api/paper/${id}/bookmark`); renderHome(); };
+    $("[data-bm]", c).onclick = async (e) => {
+      const p = find(), btn = e.currentTarget;
+      const r = await api.post(`/api/paper/${id}/bookmark`); Object.assign(p, r);
+      if (!r.bookmarked) { renderHome(); return; }
+      btn.textContent = "★ Saved"; toast("Saved · choose folders");
+      await openOrganizer(p, btn, () => renderHome(), () => { btn.textContent = p.bookmarked ? "★ Saved" : "☆ Save"; });
+      orgPop._changed = true;
+    };
     $("[data-org]", c).onclick = (e) => openOrganizer(find(), e.currentTarget, () => renderHome());
     const dm = $("[data-dismiss]", c);
     if (dm) dm.onclick = async () => { await api.post(`/api/paper/${id}/dismiss`); c.style.opacity = .3; toast("Got it — fewer papers like this"); setTimeout(renderHome, 500); };
@@ -636,7 +659,7 @@ async function renderPaper(id) {
       <div class="pdf-toolbar">
         <a class="tb" href="#/" title="Back to feed">←</a>
         <button class="tb ${p.liked ? "on" : ""}" id="like" title="Like">${ICON.like}<span>${p.likes || 0}</span></button>
-        <button class="tb ${p.bookmarked ? "on" : ""}" id="bm" title="Bookmark">${p.bookmarked ? ICON.bmOn : ICON.bm}</button>
+        <button class="tb ${p.bookmarked ? "on" : ""}" id="bm" data-org title="Bookmark and choose folders">${p.bookmarked ? ICON.bmOn : ICON.bm}</button>
         <button class="tb" id="share" title="Copy link">${ICON.share}</button>
         <div class="seg" id="viewseg"><button data-view="abstract">Abstract</button><button data-view="paper">Paper</button></div>
         <div class="tb-spacer"></div>
@@ -660,7 +683,13 @@ async function renderPaper(id) {
   </div>`;
   updateBadges();
   $("#like").onclick = async () => { const r = await api.post(`/api/paper/${p.id}/like`); Object.assign(p, r); $("#like span").textContent = r.likes; $("#like").classList.toggle("on", !!r.liked); };
-  $("#bm").onclick = async () => { const r = await api.post(`/api/paper/${p.id}/bookmark`); Object.assign(p, r); $("#bm").innerHTML = r.bookmarked ? ICON.bmOn : ICON.bm; $("#bm").classList.toggle("on", !!r.bookmarked); toast(r.bookmarked ? "Bookmarked" : "Bookmark removed"); };
+  const bmIcon = () => { $("#bm").innerHTML = p.bookmarked ? ICON.bmOn : ICON.bm; $("#bm").classList.toggle("on", !!p.bookmarked); };
+  $("#bm").onclick = async (e) => {
+    const btn = e.currentTarget;
+    if (!orgPop.classList.contains("hidden")) { closeOrganizer(); return; }
+    if (!p.bookmarked) { Object.assign(p, await api.post(`/api/paper/${p.id}/bookmark`)); bmIcon(); toast("Bookmarked · choose folders"); }
+    openOrganizer(p, btn, null, bmIcon);
+  };
   $("#share").onclick = () => navigator.clipboard.writeText(location.href).then(() => toast("Link copied"));
   $$("#viewseg button").forEach((b) => (b.onclick = () => setView(b.dataset.view)));
   $("#zin").onclick = () => zoom(0.15); $("#zout").onclick = () => zoom(-0.15);
