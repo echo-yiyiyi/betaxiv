@@ -908,7 +908,7 @@ function tabNotes() {
     $("textarea", el).onchange = async (e) => { a.note = e.target.value; await api.post(`/api/paper/${p.id}/annotations`, { action: "update", id: a.id, note: a.note }); toast("Note saved"); };
     $("[data-del]", el).onclick = async () => {
       p.annotations = await api.post(`/api/paper/${p.id}/annotations`, { action: "delete", id: a.id });
-      drawHighlights($(`.page[data-n="${a.page}"]`)); updateBadges(); tabNotes();
+      drawHighlights($(`.page[data-n="${a.page}"]`)); updateBadges(); tabNotes(); toast("Highlight deleted");
     };
     $("[data-ask]", el).onclick = () => { state.quote = { text: a.text, page: a.page }; sendChat(a.note ? `My note on this: "${a.note}". Is my understanding right? Expand on it.` : ""); };
   });
@@ -923,10 +923,48 @@ function tabNotes() {
 const selPop = $("#sel-pop");
 state.selMode = "ask";
 function hideSel() { selPop.classList.add("hidden"); }
+// Click a highlight in the PDF to recolor it, edit its note or delete it.
+// Highlights don't take pointer events (text under them stays selectable), so hit-test the click instead.
+function hlAt(e) {
+  const pageEl = e.target.closest?.(".page"); const p = state.paper;
+  if (!pageEl || !p?.annotations) return null;
+  const r = pageEl.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height, n = +pageEl.dataset.n;
+  return p.annotations.find((a) => a.page === n && a.rects.some(([rx, ry, rw, rh]) => x >= rx && x <= rx + rw && y >= ry && y <= ry + rh)) || null;
+}
+function hideHlPop() { $("#hl-pop")?.remove(); }
+function showHlPop(a, e) {
+  hideHlPop(); hideSel();
+  const p = state.paper, pop = document.createElement("div");
+  pop.id = "hl-pop"; pop.className = "sel-pop hl-pop";
+  pop.innerHTML = `<div class="hl-dots">${Object.entries(HL_COLORS).map(([k, c]) => `<button data-c="${k}" style="--c:${c}" class="${a.color === k ? "on" : ""}" title="${k}"></button>`).join("")}</div>
+    <button data-hl="note">✎ ${a.note ? "Edit note" : "Add note"}</button><button data-hl="ask">✦ Ask</button><button data-hl="del">🗑 Delete</button>`;
+  document.body.appendChild(pop);
+  const w = pop.offsetWidth;
+  pop.style.left = Math.max(8, Math.min(e.clientX - w / 2, innerWidth - w - 8)) + "px";
+  pop.style.top = Math.min(e.clientY + 14, innerHeight - pop.offsetHeight - 8) + "px";
+  const redraw = () => { drawHighlights($(`.page[data-n="${a.page}"]`)); updateBadges(); if (state.tab === "notes") tabNotes(); };
+  pop.onclick = async (ev) => {
+    const c = ev.target.closest("[data-c]"), b = ev.target.closest("[data-hl]");
+    if (c) { a.color = c.dataset.c; hideHlPop(); redraw(); await api.post(`/api/paper/${p.id}/annotations`, { action: "update", id: a.id, color: a.color }); }
+    else if (b?.dataset.hl === "del") {
+      hideHlPop();
+      p.annotations = await api.post(`/api/paper/${p.id}/annotations`, { action: "delete", id: a.id });
+      redraw(); toast("Highlight deleted");
+    } else if (b?.dataset.hl === "note") {
+      hideHlPop(); showPanel("notes");
+      setTimeout(() => { const t = $(`.note[data-aid="${a.id}"] textarea`); if (t) { t.scrollIntoView({ block: "center" }); t.focus(); } }, 50);
+    } else if (b?.dataset.hl === "ask") {
+      hideHlPop(); state.quote = { text: a.text, page: a.page }; showPanel("chat"); $("#chat-in")?.focus();
+    }
+  };
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideHlPop(); });
+document.addEventListener("scroll", (e) => { if (e.target.id === "pdf") hideHlPop(); }, true);
 document.addEventListener("mouseup", (e) => {
   if (e.target.closest?.("#sel-pop")) return;
   setTimeout(() => {
     const sel = window.getSelection(); const text = sel.toString().trim();
+    if (!text && !e.target.closest?.("#hl-pop")) { const hit = hlAt(e); if (hit) return showHlPop(hit, e); hideHlPop(); }
     if (!text || !sel.anchorNode || !sel.anchorNode.parentElement?.closest(".textLayer")) return hideSel();
     const r = sel.getRangeAt(0).getBoundingClientRect();
     const pageEl = sel.anchorNode.parentElement.closest(".page");

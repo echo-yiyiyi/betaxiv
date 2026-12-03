@@ -445,3 +445,10 @@ kbd { font: 11px Inter; border: 1px solid var(--border); border-radius: 4px; pad
   .home > .side-nav a .muted { margin-left: 6px !important; }
   .home > .side-nav [data-cat] { display: none; }
 }
+
+/* popover for an existing highlight */
+.hl-pop { width: auto; padding: 4px; position: fixed; z-index: 70; display: flex; align-items: center; gap: 2px; flex-direction: row; }
+.hl-pop .hl-dots button.on { border-color: #fff; }
+.hl-pop > button { border: 0; background: none; color: #e4e4e7; font-size: 12.5px; padding: 5px 8px; border-radius: 6px; white-space: nowrap; }
+.hl-pop > button:hover { background: #3a3a40; color: #fff; }
+.hl-pop > button[data-hl="del"]:hover { color: #fca5a5; }
