@@ -456,3 +456,6 @@ kbd { font: 11px Inter; border: 1px solid var(--border); border-radius: 4px; pad
 /* long display equations scroll inside themselves instead of widening the page */
 .blog .katex-display, .msg .katex-display { overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
 .blog .katex-mathml, .msg .katex-mathml { position: absolute; clip: rect(1px,1px,1px,1px); width: 1px; overflow: hidden; }
+
+.org-pop .flist { overscroll-behavior: contain; }
+.side-nav .new-folder-in { margin: 2px 0; height: 30px; border: 1px solid var(--accent); border-radius: 8px; padding: 0 10px; font: inherit; font-size: 13px; background: var(--bg); color: var(--text); outline: 0; }

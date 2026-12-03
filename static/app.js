@@ -40,7 +40,8 @@ const HL_COLORS = { yellow: "#f7d64a", green: "#7ed99b", blue: "#7cb8f5", pink: 
 const orgPop = $("#org-pop");
 async function openOrganizer(p, anchor, onChange) {
   const folders = await api.get("/api/folders");
-  const draw = () => {
+  const draw = (focusNew) => {
+    const st = $(".flist", orgPop)?.scrollTop || 0;
     orgPop.innerHTML = `
       <h5>Reading status</h5>
       <div class="seg">${[["", "None"], ...Object.entries(STATUS)].map(([k, v]) => `<button data-s="${k}" class="${(p.status || "") === k ? "on" : ""}">${v}</button>`).join("")}</div>
@@ -54,18 +55,22 @@ async function openOrganizer(p, anchor, onChange) {
     $("#org-newf").onkeydown = (e) => {
       const v = e.target.value.trim(); if (e.key !== "Enter" || !v) return;
       if (!folders.includes(v)) folders.push(v);
-      save({ folders: [...(p.folders || []), v] });
+      save({ folders: [...new Set([...(p.folders || []), v])] }, true);
     };
     $("#org-tags").onchange = (e) => save({ tags: e.target.value.split(",").map((t) => t.trim()).filter(Boolean) });
+    const fl = $(".flist", orgPop);
+    if (focusNew) { fl.scrollTop = fl.scrollHeight; $("#org-newf").focus(); } else fl.scrollTop = st;
   };
-  const save = async (patch) => { const r = await api.post(`/api/paper/${p.id}/meta`, patch); Object.assign(p, r); draw(); orgPop._changed = true; };
+  const save = async (patch, focusNew) => { const r = await api.post(`/api/paper/${p.id}/meta`, patch); Object.assign(p, r); draw(focusNew); orgPop._changed = true; };
   orgPop._changed = false; orgPop._onClose = () => orgPop._changed && onChange && onChange(p);
   draw();
   const r = anchor.getBoundingClientRect();
   orgPop.classList.remove("hidden");
   orgPop.style.left = Math.min(r.left, window.innerWidth - 290) + "px";
-  orgPop.style.top = Math.min(r.bottom + 6, window.innerHeight - orgPop.offsetHeight - 10) + "px";
+  orgPop.style.top = Math.max(8, Math.min(r.bottom + 6, window.innerHeight - orgPop.offsetHeight - 10)) + "px";
 }
+// the popover is fixed on screen, so close it when the page scrolls instead of leaving it floating over other cards
+document.addEventListener("scroll", (e) => { if (!orgPop.contains(e.target)) closeOrganizer(); }, true);
 function closeOrganizer() { if (orgPop.classList.contains("hidden")) return; orgPop.classList.add("hidden"); orgPop._onClose?.(); }
 document.addEventListener("mousedown", (e) => { if (!e.target.closest?.("#org-pop,[data-org]")) closeOrganizer(); });
 
@@ -457,9 +462,19 @@ async function renderHome() {
     };
   });
   $("[data-nav]").onclick = () => { state.folder = null; state.status = null; };
-  $("#new-folder").onclick = async () => {
-    const name = prompt("New folder name:"); if (!name?.trim()) return;
-    await api.post("/api/folders", { action: "create", name: name.trim() }); renderHome();
+  $("#new-folder").onclick = (e) => {
+    const btn = e.currentTarget, inp = document.createElement("input");
+    inp.className = "new-folder-in"; inp.placeholder = "Folder name, press Enter";
+    btn.replaceWith(inp); inp.focus();
+    let done = false;
+    const finish = async (ok) => {
+      if (done) return; done = true;
+      const name = inp.value.trim();
+      if (ok && name) { await api.post("/api/folders", { action: "create", name }); toast(`Folder “${name}” created`); }
+      renderHome();
+    };
+    inp.onkeydown = (k) => { if (k.key === "Enter" && !k.isComposing) finish(true); if (k.key === "Escape") finish(false); };
+    inp.onblur = () => finish(!!inp.value.trim());
   };
   $("#open-import").onclick = openImport;
   if ($("#ax-banner")) { $("#ax-open").onclick = openImport; $("#ax-banner .x").onclick = () => { lsSet("ax-banner-off", 1); $("#ax-banner").remove(); }; }
