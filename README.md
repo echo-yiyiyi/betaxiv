@@ -37,7 +37,7 @@ If chat answers fail with an auth error, run `claude auth login` once and try ag
 
 ### Save a web page
 Some write-ups are only a blog post or a project page, with no arXiv paper. Paste its URL into the search box and press Enter.
-- betaXiv renders the page with a local headless Chrome (in a throwaway profile that never touches your own browser) and saves it as a PDF. This takes about 10 to 20 seconds.
+- betaXiv opens the page in a local headless Chrome (a throwaway profile that never touches your own browser) at desktop width. It scrolls to the bottom so lazy images and scroll-reveal sections load, then prints it with the page's on-screen styles and backgrounds, so the PDF looks like the page in your browser. This takes about 10 to 25 seconds.
 - It then opens like any paper. Reader, highlights, chat, skim and the AI overview all work. The title and description come from the page's metadata, and **Original page ↗** links back to it.
 - Saving the same URL again refreshes the copy.
 - Pages that need a login, or that load content only as you scroll, may come out incomplete.
@@ -154,7 +154,7 @@ data/papers/<id>/
 ```
 
 ### 1. Page text (`paper.txt`)
-The browser already parses the PDF with PDF.js to display it. The first time the AI needs the paper, the browser takes the text of each page and uploads it (`POST /api/paper/<id>/text`).
+The browser already parses the PDF with PDF.js to display it. The first time the AI needs the paper, the browser takes the text of each page and uploads it (`POST /api/paper/<id>/text`). PDF.js returns text in small runs; runs are joined by their positions on the page (a space only where there is a visible gap, a newline when the baseline changes), so words split by kerning like `O pen` come out as `Open`.
 
 Because this is the same text layer the viewer shows, "page 7" in an answer is exactly page 7 on screen. Private uploads and saved web pages go through the same path.
 
@@ -228,6 +228,7 @@ Nothing is shown as verified on the model's word alone.
 server.py      HTTP server, arXiv sync, Claude Code bridge, import
 recommend.py   For You ranking and similar papers
 texsrc.py      Reads section structure from arXiv LaTeX sources
+webpage.py     Saves a web page as a PDF via headless Chrome (DevTools protocol)
 static/        Front end (index.html, app.js, style.css), no build step
 data/          Your local library (created on first run, not in git)
 ```

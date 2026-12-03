@@ -25,6 +25,8 @@ function ago(ts) {
 function authorsShort(a) { return a.length > 4 ? a.slice(0, 3).join(", ") + `, +${a.length - 3} more` : a.join(", "); }
 const ARXIV_RE = /(\d{4}\.\d{4,5})(v\d+)?/;
 // private uploads imported from alphaXiv have ids like "ax-<uuid>" and no arXiv page
+// PDF URL with a version tag, so a re-saved web page or re-imported upload is not served from the browser cache
+const pdfUrl = (p) => `/api/pdf/${p.id || p}${p.synced_at ? "?v=" + p.synced_at : ""}`;
 const isLocal = (p) => String(p?.id || p).startsWith("ax-");
 const webHost = (p) => { try { return new URL(p.url).host.replace(/^www\./, ""); } catch { return ""; } };
 const idLabel = (p) => (p?.url ? `🌐 ${webHost(p)}` : isLocal(p) ? "Private upload" : `arXiv:${p.id}${p.version || ""}`);
@@ -225,6 +227,26 @@ function renderMD(md, el) {
 
 /* ---------------- paper text: extraction, upload, citation checking & jumping */
 const normT = (s) => s.toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "");
+// Join PDF.js text items into lines. Web pages and some PDFs split words into many small runs
+// ("R ollout"), so a space is added only where there is a visible gap between runs.
+function joinTextItems(items) {
+  let out = "", prev = null;
+  for (const it of items) {
+    if (!it.str && !it.hasEOL) continue;
+    const [, , , d, x, y] = it.transform, h = Math.abs(d) || it.height || 10;
+    if (prev && it.str) {
+      if (Math.abs(y - prev.y) > h * 0.5) { if (!out.endsWith("\n")) out += "\n"; }
+      else {
+        const gap = x - prev.end;
+        if (gap > h * 0.18 && !/\s$/.test(out) && !/^\s/.test(it.str)) out += " ";
+      }
+    }
+    out += it.str;
+    if (it.hasEOL) out += "\n";
+    prev = { y, end: x + (it.width || 0) };
+  }
+  return out.replace(/[ \t]+\n/g, "\n");
+}
 async function getPageTexts() {
   const pdf = state.pdf; if (!pdf) return null;
   if (state.pageTexts?.pdf === pdf) return state.pageTexts;
@@ -233,7 +255,7 @@ async function getPageTexts() {
     const raw = [];
     for (let i = 1; i <= pdf.numPages; i++) {
       const tc = await (await pdf.getPage(i)).getTextContent();
-      raw.push(tc.items.map((it) => it.str + (it.hasEOL ? "\n" : " ")).join("").replace(/[ \t]+\n/g, "\n"));
+      raw.push(joinTextItems(tc.items));
     }
     state.pageTexts = { pdf, raw, norm: raw.map(normT) };
     return state.pageTexts;
@@ -620,7 +642,7 @@ async function renderPaper(id) {
         <div class="tb-spacer"></div>
         <div class="pager"><button class="tb" id="prev" title="Previous page">‹</button><input id="pgin" value="1" inputmode="numeric" aria-label="Page"><span id="pgn">/ –</span><button class="tb" id="next" title="Next page">›</button></div>
         <div class="zoomer"><button class="tb" id="zout" title="Zoom out">−</button><button class="tb" id="zreset" title="Fit width"><span id="zl">Fit</span></button><button class="tb" id="zin" title="Zoom in">+</button></div>
-        <a class="tb" id="dl" href="/api/pdf/${p.id}" download="${p.id}.pdf" title="Download PDF">${ICON.dl}</a>
+        <a class="tb" id="dl" href="${pdfUrl(p)}" download="${p.id}.pdf" title="Download PDF">${ICON.dl}</a>
         <button class="tb" id="print" title="Print">${ICON.print}</button>
         <button class="tb" id="skim-btn" title="Skim: mark goal, method and result sentences">${ICON.skim}</button>
       </div>
@@ -722,7 +744,7 @@ function initResizer() {
 function printPDF(id) {
   const f = document.createElement("iframe");
   f.style.cssText = "position:fixed;width:0;height:0;border:0;right:0;bottom:0";
-  f.src = `/api/pdf/${id}`;
+  f.src = pdfUrl(state.paper?.id === id ? state.paper : id);
   f.onload = () => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { window.open(f.src, "_blank"); } setTimeout(() => f.remove(), 60000); };
   document.body.appendChild(f);
 }
@@ -738,7 +760,7 @@ async function loadPDF(id) {
   const box = $("#pdf");
   try {
     if (state.pdf) state.pdf.destroy();
-    state.pdf = await pdfjsLib.getDocument(`/api/pdf/${id}`).promise;
+    state.pdf = await pdfjsLib.getDocument(pdfUrl(state.paper?.id === id ? state.paper : id)).promise;
   } catch (e) { box.innerHTML = `<div class="empty" style="margin:40px">Could not load PDF: ${esc(e.message)}</div>`; return; }
   await layoutPages();
   ensureTextUploaded().then(() => { verifyCites($("#tab") || document); if (state.view === "abstract") renderAbstractView(); });
