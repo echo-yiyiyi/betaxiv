@@ -91,8 +91,16 @@
 
   for (const o of PARENTS) { try { parent.postMessage({ bx: 1, type: "ready" }, o); } catch (_) { /* not that origin */ } }
   document.addEventListener("mousedown", () => send({ type: "down" }));
-  let lastScroll = 0;
-  addEventListener("scroll", () => { const t = Date.now(); if (t - lastScroll > 250) { lastScroll = t; send({ type: "scroll" }); } }, { passive: true, capture: true });
+  let lastScroll = 0, selFrame = 0;
+  addEventListener("scroll", () => {
+    const t = Date.now(); if (t - lastScroll > 250) { lastScroll = t; send({ type: "scroll" }); }
+    const sel = getSelection();
+    if (sel && sel.rangeCount && !sel.isCollapsed && !selFrame) selFrame = requestAnimationFrame(() => {
+      selFrame = 0;
+      const r = sel.rangeCount ? sel.getRangeAt(0).getBoundingClientRect() : null;
+      send({ type: "selmove", rect: r && { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width } });
+    });
+  }, { passive: true, capture: true });
   document.addEventListener("mouseup", (e) => setTimeout(() => {
     const sel = getSelection(), text = sel ? sel.toString().trim() : "";
     if (text) {

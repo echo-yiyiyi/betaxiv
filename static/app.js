@@ -279,7 +279,7 @@ function joinTextItems(items) {
   return out.replace(/[ \t]+\n/g, "\n");
 }
 async function getPageTexts() {
-  const pdf = state.pdf; if (!pdf) return null;
+  const pdf = state.pdf; if (!pdf || pdf.paperId !== state.paper?.id) return null;
   if (state.pageTexts?.pdf === pdf) return state.pageTexts;
   if (state.pageTextsP?.pdf === pdf) return state.pageTextsP.p;
   const p = (async () => {
@@ -689,7 +689,8 @@ async function renderPaper(id) {
   view.innerHTML = `<div class="empty" style="margin:40px">Loading ${esc(id)}…</div>`;
   const p = await api.get("/api/paper/" + id);
   if (p.error) { view.innerHTML = `<div class="empty" style="margin:40px">${esc(p.error)}</div>`; return; }
-  Object.assign(state, { paper: p, quote: null, view: "paper", fit: true, skim: null, skimOn: false, structure: null, pageTexts: null });
+  if (state.pdf) { state.pdf.destroy(); state.pdf = null; }
+  Object.assign(state, { paper: p, quote: null, view: "paper", fit: true, skim: null, skimOn: false, structure: null, pageTexts: null, pageTextsP: null });
   document.title = p.title + " | betaXiv";
   view.innerHTML = `
   <div class="paper" id="paper">
@@ -827,19 +828,16 @@ window.addEventListener("message", async (e) => {
   if (m.type === "ready") { state.webReadyR?.(); drawWebHighlights(); }
   else if (m.type === "found") { webFinds[m.id]?.(m.ok); delete webFinds[m.id]; }
   else if (m.type === "down") { hideSel(); hideHlPop(); closeOrganizer(); }
-  else if (m.type === "scroll") { hideSel(); hideHlPop(); }
+  else if (m.type === "scroll") hideHlPop();
+  else if (m.type === "selmove") followSel(m.rect ? { left: fr.left + m.rect.left, top: fr.top + m.rect.top, right: fr.left + m.rect.right, bottom: fr.top + m.rect.bottom, width: m.rect.width, height: m.rect.bottom - m.rect.top } : null, fr);
   else if (m.type === "nosel") hideSel();
   else if (m.type === "hlclick") { const a = p.annotations.find((x) => x.id === m.id); if (a) showHlPop(a, { clientX: m.x + fr.left, clientY: m.y + fr.top }); }
   else if (m.type === "sel") {
     const text = String(m.text || "").replace(/\s+/g, " ").slice(0, 1500); if (!text) return;
     const t = await getPageTexts(); const loc = t && locateQuote(t, text, 1);
     state.sel = { text, page: loc?.page || 1, rects: [], web: true };
-    $("#sp-in").value = "";
-    selPop.classList.remove("hidden");
-    const r = m.rect, w = selPop.offsetWidth, h = selPop.offsetHeight;
-    const left = fr.left + r.left + r.width / 2 - w / 2, bottom = fr.top + r.bottom, topEdge = fr.top + r.top;
-    selPop.style.left = Math.max(8, Math.min(left, window.innerWidth - w - 8)) + "px";
-    selPop.style.top = (bottom + h + 12 < window.innerHeight ? bottom + 8 : Math.max(64, topEdge - h - 8)) + "px";
+    const r = m.rect;
+    showSelPop({ left: fr.left + r.left, top: fr.top + r.top, right: fr.left + r.right, bottom: fr.top + r.bottom, width: r.width, height: r.bottom - r.top });
   }
 });
 
@@ -882,8 +880,10 @@ function bibtex(p) {
 async function loadPDF(id) {
   const box = $("#pdf");
   try {
-    if (state.pdf) state.pdf.destroy();
-    state.pdf = await pdfjsLib.getDocument(pdfUrl(state.paper?.id === id ? state.paper : id)).promise;
+    if (state.pdf) { state.pdf.destroy(); state.pdf = null; }
+    const doc = await pdfjsLib.getDocument(pdfUrl(state.paper?.id === id ? state.paper : id)).promise;
+    if (state.paper?.id !== id) { doc.destroy(); return; }  // another paper was opened meanwhile
+    doc.paperId = id; state.pdf = doc;
   } catch (e) { box.innerHTML = `<div class="empty" style="margin:40px">Could not load PDF: ${esc(e.message)}</div>`; return; }
   await layoutPages();
   ensureTextUploaded().then(() => { verifyCites($("#tab") || document); if (state.view === "abstract") renderAbstractView(); });
@@ -932,7 +932,7 @@ function observePages(box) {
 }
 
 async function renderPage(el) {
-  const pdf = state.pdf;
+  const pdf = state.pdf; if (!pdf) return;
   const page = await pdf.getPage(+el.dataset.n);
   const vp = page.getViewport({ scale: state.scale });
   const dpr = window.devicePixelRatio || 1;
@@ -1115,7 +1115,10 @@ function tabNotes() {
   $$(".note", tab).forEach((el) => {
     const a = p.annotations.find((x) => x.id === el.dataset.aid);
     $(".q", el).onclick = () => flashAnnotation(a);
-    $("textarea", el).onchange = async (e) => { a.note = e.target.value; await api.post(`/api/paper/${p.id}/annotations`, { action: "update", id: a.id, note: a.note }); toast("Note saved"); };
+    const ta = $("textarea", el); let nt;
+    const saveNote = async () => { clearTimeout(nt); if (a.note === ta.value) return; a.note = ta.value; await api.post(`/api/paper/${p.id}/annotations`, { action: "update", id: a.id, note: a.note }); updateBadges(); };
+    ta.oninput = () => { clearTimeout(nt); nt = setTimeout(saveNote, 600); };
+    ta.onblur = saveNote;
     $("[data-del]", el).onclick = async () => {
       p.annotations = await api.post(`/api/paper/${p.id}/annotations`, { action: "delete", id: a.id });
       drawHighlights($(`.page[data-n="${a.page}"]`)); updateBadges(); tabNotes(); toast("Highlight deleted");
@@ -1131,8 +1134,20 @@ function tabNotes() {
 
 /* ---------------- selection popover: inline ask / note box */
 const selPop = $("#sel-pop");
-state.selMode = "ask";
-function hideSel() { selPop.classList.add("hidden"); }
+function hideSel() { selPop.classList.add("hidden"); state.selRange = null; }
+function placeSelPop(r) {
+  const w = selPop.offsetWidth, h = selPop.offsetHeight;
+  selPop.style.left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 8)) + "px";
+  selPop.style.top = (r.bottom + h + 12 < window.innerHeight ? r.bottom + 8 : Math.max(64, r.top - h - 8)) + "px";
+}
+function showSelPop(r) { $("#sp-in").value = ""; selPop.classList.remove("hidden"); placeSelPop(r); }
+// While you type a question the popover stays put; otherwise it follows the selection as the view scrolls,
+// and closes once the selection has left the view.
+function followSel(r, view) {
+  if (selPop.classList.contains("hidden") || document.activeElement === $("#sp-in")) return;
+  if (!r || (!r.width && !r.height) || r.bottom < view.top || r.top > view.bottom) return hideSel();
+  placeSelPop(r);
+}
 // Click a highlight in the PDF to recolor it, edit its note or delete it.
 // Highlights don't take pointer events (text under them stays selectable), so hit-test the click instead.
 function hlAt(e) {
@@ -1175,39 +1190,44 @@ document.addEventListener("mouseup", (e) => {
   setTimeout(() => {
     const sel = window.getSelection(); const text = sel.toString().trim();
     if (!text && !e.target.closest?.("#hl-pop")) { const hit = hlAt(e); if (hit) return showHlPop(hit, e); hideHlPop(); }
-    if (!text || !sel.anchorNode || !sel.anchorNode.parentElement?.closest(".textLayer")) return hideSel();
-    const r = sel.getRangeAt(0).getBoundingClientRect();
-    const pageEl = sel.anchorNode.parentElement.closest(".page");
+    const elOf = (n) => (n?.nodeType === 1 ? n : n?.parentElement);
+    const ends = [elOf(sel.anchorNode), elOf(sel.focusNode)];
+    const inText = (el) => el?.closest(".textLayer") || (el?.classList?.contains("page") && el);
+    const startEl = ends.find(inText);
+    if (!text || !startEl) return hideSel();
+    const range = sel.getRangeAt(0), pageEl = startEl.closest(".page");
     state.sel = { text: text.replace(/\s+/g, " ").slice(0, 1500), page: +pageEl.dataset.n, rects: selectionRects(pageEl) };
-    $("#sp-in").value = "";
-    selPop.classList.remove("hidden");
-    const w = selPop.offsetWidth, h = selPop.offsetHeight;
-    selPop.style.left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 8)) + "px";
-    selPop.style.top = (r.bottom + h + 12 < window.innerHeight ? r.bottom + 8 : Math.max(64, r.top - h - 8)) + "px";
+    showSelPop(range.getBoundingClientRect());
+    state.selRange = range.cloneRange();
   }, 10);
 });
-document.addEventListener("scroll", (e) => { if (e.target.id === "pdf") hideSel(); }, true);
+document.addEventListener("scroll", (e) => {
+  if (e.target.id !== "pdf" || !state.selRange) return;
+  followSel(state.selRange.getBoundingClientRect(), e.target.getBoundingClientRect());
+}, true);
+// Note: highlight the passage, then open the Notes panel with the cursor in that note, under the quote
+async function noteFromSelection(s) {
+  const a = await addHighlight(s, "yellow", "");
+  showPanel("notes");
+  const el = $(`.note[data-aid="${a.id}"]`); if (!el) return;
+  el.scrollIntoView({ block: "center" });
+  el.classList.add("fresh"); setTimeout(() => el.classList.remove("fresh"), 1600);
+  $("textarea", el).focus();
+}
 function selSubmit() {
   const s = state.sel; if (!s) return;
   const text = $("#sp-in").value.trim();
   hideSel(); clearSelections();
-  if (state.selMode === "note") { addHighlight(s, "yellow", text).then(() => toast(text ? "Note saved" : "Highlighted")); return; }
   state.quote = s; showPanel("chat");
   sendChat(text || "Explain this passage.");
 }
 $("#sp-send").onclick = selSubmit;
 $("#sp-in").onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); selSubmit(); } if (e.key === "Escape") hideSel(); };
 selPop.onclick = (e) => {
-  const mb = e.target.closest("[data-mode]");
-  if (mb) {
-    state.selMode = mb.dataset.mode;
-    $$("[data-mode]", selPop).forEach((b) => b.classList.toggle("on", b === mb));
-    $("#sp-in").placeholder = state.selMode === "note" ? "Write a note for this passage…" : "Ask AI about this passage…";
-    $("#sp-in").focus(); return;
-  }
   const btn = e.target.closest("[data-act]"); if (!btn || !state.sel) return;
   const act = btn.dataset.act, s = state.sel;
   hideSel(); clearSelections();
+  if (act === "note") return noteFromSelection(s);
   if (act === "copy") { navigator.clipboard.writeText(s.text); return toast("Copied"); }
   if (act === "hl") { addHighlight(s, btn.dataset.color); return; }
   state.quote = s;

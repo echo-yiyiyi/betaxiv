@@ -104,7 +104,7 @@ Click a paper to open the reader.
   - *Ask* about the passage.
   - *Explain*, *Translate*, *Comment* or *Copy* it.
   - Save it as a highlight in one of four colors.
-  - Switch to *Note* to attach a note to it.
+  - *✎ Note* highlights it and opens the Notes panel with the cursor in that note, right under the quoted passage. Notes save as you type.
 - **Click a highlight** to change its color, add a note, ask about it, or delete it.
 - The **right-hand rail** opens these panels:
 

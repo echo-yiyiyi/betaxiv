@@ -480,3 +480,9 @@ kbd { font: 11px Inter; border: 1px solid var(--border); border-radius: 4px; pad
 .msg.ai .who .msg-copy svg { width: 15px; height: 15px; }
 .msg.ai .who .msg-copy svg + svg, .msg.ai .who .msg-copy.done svg:first-child { display: none; }
 .msg.ai .who .msg-copy.done svg + svg { display: block; color: var(--accent-2); }
+
+.sel-pop .sp-note { flex: none; color: #fde68a; background: #2a2a2f; padding: 5px 10px; }
+.sel-pop .sp-note:hover { background: #3a3a40; }
+/* a note just created from a selection */
+.note.fresh { animation: note-fresh 1.6s ease; }
+@keyframes note-fresh { 0%, 40% { box-shadow: 0 0 0 2px var(--accent); } 100% { box-shadow: 0 0 0 0 transparent; } }
