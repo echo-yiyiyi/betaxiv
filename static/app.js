@@ -179,6 +179,21 @@ $("#imp-go").onclick = async () => {
 const CITE_RE = /\[\[\s*p(?:age|\.)?\s*(\d+)\s*[:,|]?\s*(?:["“”']([^\]]{2,400}?)["“”'])?\s*\]\]/gi;
 const STRUCT_RE = /\[\[\s*(sec|section|fig|figure|tab|table)\s*[:.]?\s*([A-Z]?\d*(?:\.\d+)*)\s*\]\]/gi;
 const STRUCT_LABEL = { sec: "§", fig: "Figure ", tab: "Table " };
+// An answer as plain Markdown: citation markers become readable text, e.g. (p. 7: “…”), §3.2, Figure 2
+function answerMarkdown(md) {
+  return String(md || "")
+    .replace(STRUCT_RE, (_, k, n) => STRUCT_LABEL[k.slice(0, 3).toLowerCase()] + n)
+    .replace(CITE_RE, (_, pg, q) => (q ? `(p. ${pg}: “${q}”)` : `(p. ${pg})`))
+    .trim();
+}
+async function copyText(text, btn) {
+  try { await navigator.clipboard.writeText(text); }
+  catch (e) {  // clipboard API unavailable (e.g. page not focused): fall back to a hidden textarea
+    const t = document.createElement("textarea"); t.value = text; t.style.cssText = "position:fixed;opacity:0";
+    document.body.appendChild(t); t.select(); document.execCommand("copy"); t.remove();
+  }
+  if (btn) { btn.classList.add("done"); btn.title = "Copied"; clearTimeout(btn._t); btn._t = setTimeout(() => { btn.classList.remove("done"); btn.title = "Copy as Markdown"; }, 1500); }
+}
 function structChip(kind, num) {
   kind = kind.slice(0, 3).toLowerCase();
   return `<button class="cite struct checking" data-kind="${kind}" data-num="${esc(num)}">${STRUCT_LABEL[kind]}${esc(num)}</button>`;
@@ -645,6 +660,8 @@ async function pumpThumbs() {
 /* ================================================================ PAPER (reader) */
 const svg = (d, s = 18) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" aria-hidden="true"><path fill="currentColor" d="${d}"/></svg>`;
 const ICON = {
+  copy: svg("M9 2h10a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-2v-2h2V4H9v1H7V4a2 2 0 0 1 2-2ZM5 6h10a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Zm0 2v12h10V8H5Z"),
+  check: svg("M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2Z"),
   chat: svg("M5 3h14a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-6.6L7 22v-4H5a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3Zm0 2a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h4v2.1L11.8 16H19a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H5Zm3 4h8v2H8V9Zm0 3h5v2H8v-2Z"),
   skim: svg("M3 5h12v2H3V5Zm0 6h18v2H3v-2Zm0 6h9v2H3v-2Zm15-13 1.2 2.8L22 9l-2.8 1.2L18 13l-1.2-2.8L14 9l2.8-1.2L18 5Z"),
   info: svg("M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20Zm0 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16Zm-1 6h2v7h-2v-7Zm0-3h2v2h-2V7Z"),
@@ -761,7 +778,7 @@ function closeSide() { $("#paper").classList.add("side-closed"); $$("#rail butto
 function openSideMenu(anchor) {
   const items = {
     chat: [["New chat", async () => { await api.post(`/api/chat/${state.paper.id}/reset`); state.paper.chat = { messages: [] }; tabChat(); }],
-      ["Copy chat as Markdown", () => { const md = state.paper.chat.messages.map((m) => (m.role === "user" ? `**You:** ${m.quote ? `> ${m.quote}\n\n` : ""}${m.text}` : `**betaXiv AI:**\n\n${m.text}`)).join("\n\n---\n\n"); navigator.clipboard.writeText(md).then(() => toast("Chat copied")); }]],
+      ["Copy chat as Markdown", () => { const md = state.paper.chat.messages.map((m) => (m.role === "user" ? `**You:** ${m.quote ? `> ${m.quote}\n\n` : ""}${m.text}` : `**betaXiv AI:**\n\n${answerMarkdown(m.text)}`)).join("\n\n---\n\n"); navigator.clipboard.writeText(md).then(() => toast("Chat copied")); }]],
     skim: [["Skim again", () => runSkim(true)], [state.skimOn ? "Hide marks on the PDF" : "Show marks on the PDF", () => setSkim(!state.skimOn)]],
     notes: [["Copy notes as Markdown", () => $("#exp-notes")?.click()]],
     info: [["Copy BibTeX", () => navigator.clipboard.writeText(bibtex(state.paper)).then(() => toast("BibTeX copied"))]],
@@ -1465,8 +1482,9 @@ function msgEl(m) {
     d.innerHTML = (m.quote ? `<div class="q">“${esc(m.quote)}”</div>` : "") + (m.refs?.length ? `<div class="refs">${m.refs.map((r) => `<span class="ref-chip">📄 ${esc(r.title.slice(0, 40))}</span>`).join("")}</div>` : "") + esc(m.text || "(explain the highlighted passage)");
   } else {
     d.className = "msg ai";
-    d.innerHTML = `<div class="who"><span class="logo">β</span>betaXiv AI</div><div class="tools">${(m.tools || []).map((t) => `<span class="tool-pill">⚙ ${esc(t)}</span>`).join("")}</div><div class="body"></div>`;
+    d.innerHTML = `<div class="who"><span class="logo">β</span>betaXiv AI<button class="msg-copy" title="Copy as Markdown" aria-label="Copy as Markdown">${ICON.copy}${ICON.check}</button></div><div class="tools">${(m.tools || []).map((t) => `<span class="tool-pill">⚙ ${esc(t)}</span>`).join("")}</div><div class="body"></div>`;
     renderMD(m.text || "", $(".body", d));
+    $(".msg-copy", d).onclick = (e) => copyText(answerMarkdown(m.text), e.currentTarget);
   }
   return d;
 }

@@ -127,6 +127,7 @@ Click a paper to open the reader.
   | **Smart** | Your Claude Code default model (or `CLAUDE_MODEL`, if set) | Harder questions |
   | **Fast** | Latest Sonnet | Quick lookups |
 
+- The copy icon on an answer copies it as Markdown. Citations become plain text, e.g. `(p. 7: “…”)` and `§3.2`.
 - Type **@** to bring up to four other papers from your library into the conversation, for example to compare them.
 - Follow-up questions keep context: each paper's chat resumes the same Claude Code session.
 

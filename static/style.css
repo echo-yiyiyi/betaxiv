@@ -472,3 +472,11 @@ kbd { font: 11px Inter; border: 1px solid var(--border); border-radius: 4px; pad
 .open-ask { position: fixed; z-index: 60; top: 72px; left: 50%; transform: translateX(-50%); width: min(520px, calc(100vw - 32px)); background: var(--bg); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); padding: 14px 16px; display: grid; gap: 6px; }
 .open-ask .muted { color: var(--text-3); font-size: 12.5px; word-break: break-all; }
 .open-ask .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+
+/* copy an answer as Markdown */
+.msg.ai .who .msg-copy { margin-left: auto; width: 26px; height: 26px; display: grid; place-items: center; border: 0; border-radius: 7px; background: none; color: var(--text-3); opacity: .55; transition: opacity .15s, background .15s; }
+.msg.ai:hover .who .msg-copy, .msg.ai .who .msg-copy:focus-visible { opacity: 1; }
+.msg.ai .who .msg-copy:hover { background: var(--bg-hover); color: var(--text); }
+.msg.ai .who .msg-copy svg { width: 15px; height: 15px; }
+.msg.ai .who .msg-copy svg + svg, .msg.ai .who .msg-copy.done svg:first-child { display: none; }
+.msg.ai .who .msg-copy.done svg + svg { display: block; color: var(--accent-2); }
