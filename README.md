@@ -139,17 +139,88 @@ To back up, copy the folder. To start over, delete it.
 
 The server listens on `127.0.0.1` only, so it is not reachable from other machines.
 
-## How the AI works
+## How retrieval and citations work
 
-For each request, the server runs this in the paper's folder:
+betaXiv has no vector database and no embeddings. Each paper gets a folder of plain files. Claude Code searches those files itself with `Grep` and `Read`, the way you would in a terminal. Every quote it returns is then checked against the PDF in the browser.
 
-```bash
-claude -p --output-format stream-json
+```text
+data/papers/<id>/
+  paper.pdf            the paper (from arXiv, a private upload, or a saved web page)
+  paper.txt            full text, split by "=== Page N ===" markers that match the viewer's pages
+  paper_structure.md   LaTeX source as readable text, with official section/figure/table numbers
+  structure.json       outline for the UI: [{kind, num, title | caption, level}]
+  meta.json            title, authors, abstract
+  eprint.bin           arXiv source bundle, kept compressed and never extracted
 ```
 
-- Claude may only use read-only tools (`Read`, `Glob`, `Grep`).
-- It reads `paper.pdf`, plus the LaTeX source when arXiv has it, and streams its answer to the browser over server-sent events.
-- Quotes in the answer are verified against the PDF's text before they are shown as verified.
+### 1. Page text (`paper.txt`)
+The browser already parses the PDF with PDF.js to display it. The first time the AI needs the paper, the browser takes the text of each page and uploads it (`POST /api/paper/<id>/text`).
+
+Because this is the same text layer the viewer shows, "page 7" in an answer is exactly page 7 on screen. Private uploads and saved web pages go through the same path.
+
+### 2. LaTeX structure (`texsrc.py`)
+For arXiv papers the server downloads the author's source from `arxiv.org/e-print/<id>` once.
+
+`texsrc.py` uses only the standard library and works in memory:
+1. Open the bundle, which is a tar.gz, a single gzipped `.tex`, or no source at all.
+2. Find the main file: the one with `\documentclass` and `\begin{document}`.
+3. Inline `\input` and `\include`.
+4. Expand simple author macros, such as `\newcommand{\method}{OLMo 2}`.
+5. Walk the document, numbering sections, subsections, figures and tables the way LaTeX's counters do. After `\appendix`, sections become A, A.1, and so on.
+6. Resolve `\ref`, `\cref` and `\autoref` to those numbers.
+
+The result has two forms:
+- `paper_structure.md` is for Claude: readable text with real numbering, figure and table captions, and tables kept as written in LaTeX. Numbers in tables are far more reliable here than in PDF-extracted text.
+- `structure.json` is for the UI: the table of contents and the section, figure and table chips.
+
+Papers without source (private uploads, web pages, PDF-only submissions) skip this step.
+
+### 3. Retrieval by Claude Code
+For each question the server starts Claude Code in the paper's folder:
+
+```bash
+claude -p --output-format stream-json --allowedTools Read Glob Grep \
+       --append-system-prompt "<betaXiv rules>" -- "<question>"
+```
+
+The rules tell it to:
+- never answer from memory, and to `Grep` `paper.txt` for key terms and `Read` the surrounding lines first;
+- use `paper_structure.md` to see how the paper is organised and to read tables exactly;
+- look at `paper.pdf` only when the extracted text garbles a figure or table;
+- say so when the paper does not state something, and label outside knowledge as "Outside the paper:".
+
+Writing tools, shell and web access are disabled. Follow-up questions resume the same Claude Code session (`--resume`), so the model remembers what it already read.
+
+Papers you add with **@** are passed with `--add-dir`, and Claude is told where their `paper.txt` is.
+
+### 4. Citation format
+Answers mark their evidence inline:
+
+| Tag | Meaning | Shown as |
+|---|---|---|
+| `[[p.7 "trained until 2.46T tokens"]]` | 4 to 15 words copied verbatim from page 7 | a chip with the start of the quote |
+| `[[sec:3.2]]`, `[[sec:A.1]]` | a section, numbered as in the LaTeX source | `Section 3.2` |
+| `[[fig:4]]`, `[[tab:2]]` | a figure or table | `Figure 4`, `Table 2` |
+
+Plain "Section 3" or "Table 2" written in the text is turned into chips too.
+
+### 5. Verification in the browser
+Nothing is shown as verified on the model's word alone.
+
+**Quotes.** Both the quote and every page are normalised: Unicode NFKC, lower case, and everything except letters and digits removed. This makes the match ignore hyphenation, ligatures, line breaks and spacing.
+1. Look for the whole quote on the cited page, then on every other page. If it is found on a different page, the page is corrected. Found anywhere means **✓ Verified**.
+2. Otherwise, look for the first or last 60% of the quote. Found means **≈ Partly matched**.
+3. Otherwise the chip gets a dashed border and a "not found" warning.
+
+**Sections, figures and tables.** The heading or caption text from `structure.json` is searched in the PDF text to find its page. Without LaTeX source, a heading line such as `3.2 Optimizer` is matched by pattern instead.
+
+**Jumping.** Clicking a chip opens the page and maps the normalised match back to the spans of the PDF.js text layer, so the exact sentence is highlighted.
+
+### 6. Other features built on the same text
+- **Skim**: Claude picks 3 to 5 sentences each for goal, method and results. The server drops any sentence it cannot find in `paper.txt` and fixes wrong page numbers before saving `skim.json`.
+- **Abstract page pointers**: each abstract sentence is linked to the body page that shares the most rare words with it (IDF-weighted overlap; links only above a 0.4 threshold).
+- **AI overview**: the same retrieval and citation rules, with a fixed blog structure. Saved as `blog.md`.
+- **Similar papers and For You**: TF-IDF vectors over titles and abstracts with cosine similarity (`recommend.py`). No model calls.
 
 ## Project layout
 
