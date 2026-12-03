@@ -35,7 +35,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .topbar { position: sticky; top: 0; z-index: 30; height: 56px; display: flex; align-items: center; gap: 16px;
   padding: 0 20px; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 17px; letter-spacing: -.01em; }
-.logo { width: 28px; height: 28px; border-radius: 7px; background: var(--accent); color: #fff; display: grid; place-items: center; font-family: "Source Serif 4", serif; font-size: 19px; font-style: italic; }
+.logo { width: 28px; height: 28px; border-radius: 7px; background: linear-gradient(160deg, #2dd4bf, #0d9488 55%, #0b5f59); box-shadow: inset 0 1px 0 rgba(255,255,255,.25); color: #fff; display: grid; place-items: center; font-family: "Source Serif 4", serif; font-size: 19px; font-style: italic; }
 .search { flex: 1; max-width: 560px; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px;
   background: var(--bg-soft); border: 1px solid var(--border); border-radius: 9px; color: var(--text-3); }
 .search:focus-within { border-color: var(--accent); background: var(--bg); }

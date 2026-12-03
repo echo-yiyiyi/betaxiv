@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#2dd4bf"/><stop offset="0.55" stop-color="#0d9488"/><stop offset="1" stop-color="#0b5f59"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#bg)"/>
+  <text x="33" y="28" dominant-baseline="central" text-anchor="middle" font-family="'Iowan Old Style', 'Palatino', Georgia, serif" font-style="italic" font-weight="600" font-size="48" fill="#fff">β</text>
+</svg>
