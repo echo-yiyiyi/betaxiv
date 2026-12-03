@@ -24,6 +24,21 @@ On the first run it pulls a starter set of papers from arXiv (the OLMo papers) s
 
 If chat answers fail with an auth error, run `claude auth login` once and try again.
 
+### Keep it running
+
+`python3 server.py` stops when you close its terminal. To keep betaXiv running in the background, use `betaxiv.sh`, which runs it in a [tmux](https://github.com/tmux/tmux) session (`brew install tmux`) and restarts it if it ever exits:
+
+```bash
+./betaxiv.sh start     # start in the background
+./betaxiv.sh stop      # stop
+./betaxiv.sh restart   # e.g. after git pull
+./betaxiv.sh status
+./betaxiv.sh logs      # recent server output
+./betaxiv.sh open      # start if needed, then open the browser
+```
+
+On macOS you can also double-click **Start betaXiv.command** in Finder (it starts the server and opens the browser) and **Stop betaXiv.command** to stop it. Closing the Terminal window it opens does not stop the server. After a reboot, double-click Start again, or add it to *System Settings → General → Login Items* to start betaXiv every time you log in.
+
 ## Using it
 
 ### Find and add papers
@@ -232,6 +247,8 @@ Nothing is shown as verified on the model's word alone.
 
 ```text
 server.py      HTTP server, arXiv sync, Claude Code bridge, import
+betaxiv.sh     Start / stop / restart the server in a tmux session
+*.command      Double-click Start / Stop launchers for macOS Finder
 recommend.py   For You ranking and similar papers
 texsrc.py      Reads section structure from arXiv LaTeX sources
 webpage.py     Saves a web page as a PDF (and a static copy) via headless Chrome (DevTools protocol)
