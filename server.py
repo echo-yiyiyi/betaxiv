@@ -1,0 +1,1115 @@
+#!/usr/bin/env python3
+"""betaXiv — an open-source, self-hosted arXiv paper reader.
+
+Backend: Python stdlib only.
+  * arXiv sync (export.arxiv.org Atom API) -> data/papers.json
+  * PDF cache  (arxiv.org/pdf/<id>)          -> data/papers/<id>/paper.pdf
+  * AI chat / overview blog via the local `claude` CLI (Claude Code, -p mode),
+    streamed to the browser as Server-Sent Events.
+  * Comments / likes / bookmarks stored locally as JSON.
+
+Run:  python3 server.py  [--port 8787]
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+import recommend
+import unicodedata
+import texsrc
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+STATIC = os.path.join(ROOT, "static")
+DATA = os.path.join(ROOT, "data")
+PAPERS_DIR = os.path.join(DATA, "papers")
+DB_FILE = os.path.join(DATA, "papers.json")
+os.makedirs(PAPERS_DIR, exist_ok=True)
+
+CLAUDE_BIN = os.environ.get("CLAUDE_BIN", "claude")
+CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "")  # empty = Claude Code default
+UA = "betaXiv/0.1 (local paper reader)"
+MODE_MODEL = {"smart": None, "fast": "sonnet"}  # None = Claude Code's own default
+_models = {}  # mode -> full model id, as Claude Code reports it
+
+
+def model_label(mid):
+    """claude-fable-5-2 -> Fable 5.2; anything unexpected is shown as is"""
+    m = re.match(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$", mid or "")
+    if not m:
+        return mid or ""
+    return m.group(1).capitalize() + " " + m.group(2) + ("." + m.group(3) if m.group(3) else "")
+
+
+def probe_model(mode):
+    """Ask the CLI which model a mode resolves to: it names it in its init event,
+    which comes before any request, so the process is stopped right there."""
+    alias = MODE_MODEL[mode] or CLAUDE_MODEL or None
+    cmd = [CLAUDE_BIN, "-p", "--output-format", "stream-json", "--verbose"] + (["--model", alias] if alias else []) + ["--", "."]
+    try:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, text=True, cwd=DATA)
+        try:
+            for line in p.stdout:
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                if ev.get("type") == "system" and ev.get("model"):
+                    _models[mode] = ev["model"]
+                    break
+        finally:
+            p.kill(); p.wait()
+    except OSError as e:
+        sys.stderr.write("model probe failed: %s\n" % e)
+ATOM = "{http://www.w3.org/2005/Atom}"
+ARXIV_NS = "{http://arxiv.org/schemas/atom}"
+
+DEFAULT_SYNC_QUERY = 'ti:OLMo OR ti:"OLMo 2" OR ti:OLMoE OR ti:Olmo'
+
+_lock = threading.Lock()
+
+
+# ----------------------------------------------------------------- storage
+def load_db():
+    if not os.path.exists(DB_FILE):
+        return {"papers": {}}
+    with open(DB_FILE) as f:
+        return json.load(f)
+
+
+def save_db(db):
+    tmp = DB_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(db, f, indent=1, ensure_ascii=False)
+    os.replace(tmp, DB_FILE)
+
+
+LOCAL_RE = r"ax-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+# browser pages allowed to push private PDFs into this library (the bookmarklet runs there)
+UPLOAD_ORIGINS = {"https://www.alphaxiv.org", "https://alphaxiv.org"}
+MAX_UPLOAD = 100 * 1024 * 1024
+
+
+def is_local(pid):
+    return bool(re.fullmatch(LOCAL_RE, pid))
+
+
+def safe_id(pid):
+    pid = pid.strip()
+    if is_local(pid):
+        return pid
+    if not re.fullmatch(r"[A-Za-z\-\.]*/?\d{4}\.\d{4,5}(v\d+)?|[a-z\-]+/\d{7}(v\d+)?", pid):
+        raise ValueError("bad arXiv id: %r" % pid)
+    return pid
+
+
+def base_id(pid):
+    return re.sub(r"v\d+$", "", pid)
+
+
+def paper_dir(pid):
+    d = os.path.join(PAPERS_DIR, base_id(pid).replace("/", "_"))
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def read_json(path, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def write_json(path, obj):
+    with open(path, "w") as f:
+        json.dump(obj, f, indent=1, ensure_ascii=False)
+
+
+# ----------------------------------------------------------------- arXiv
+def http_get(url, timeout=60):
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def parse_atom(xml_bytes):
+    root = ET.fromstring(xml_bytes)
+    out = []
+    for e in root.findall(ATOM + "entry"):
+        raw_id = e.findtext(ATOM + "id", "")
+        if "/abs/" not in raw_id:
+            continue
+        full = raw_id.split("/abs/")[1]
+        m = re.match(r"(.*?)(v\d+)?$", full)
+        pid, ver = m.group(1), (m.group(2) or "v1")
+        cats = [c.get("term") for c in e.findall(ATOM + "category")]
+        prim = e.find(ARXIV_NS + "primary_category")
+        out.append({
+            "id": pid,
+            "version": ver,
+            "title": " ".join(e.findtext(ATOM + "title", "").split()),
+            "abstract": " ".join(e.findtext(ATOM + "summary", "").split()),
+            "authors": [a.findtext(ATOM + "name", "") for a in e.findall(ATOM + "author")],
+            "published": e.findtext(ATOM + "published", ""),
+            "updated": e.findtext(ATOM + "updated", ""),
+            "categories": cats,
+            "primary": prim.get("term") if prim is not None else (cats[0] if cats else ""),
+            "comment": " ".join((e.findtext(ARXIV_NS + "comment") or "").split()),
+        })
+    return out
+
+
+def arxiv_query(search=None, ids=None, max_results=30):
+    params = {"start": 0, "max_results": max_results}
+    if ids:
+        params["id_list"] = ",".join(ids)
+    if search:
+        params["search_query"] = search
+        params["sortBy"] = "submittedDate"
+        params["sortOrder"] = "descending"
+    url = "https://export.arxiv.org/api/query?" + urllib.parse.urlencode(params)
+    return parse_atom(http_get(url))
+
+
+KEEP_FIELDS = ("likes", "liked", "bookmarked", "views", "status", "folders", "tags", "added_at", "source", "dismissed", "opened_at")
+
+
+def sync(search=None, ids=None, max_results=30, tag=None, folder_map=None, source="library"):
+    """folder_map: {arxiv_id: [folder names]} applied after fetching."""
+    found = []
+    if ids:
+        for i in range(0, len(ids), 50):  # arXiv id_list batches
+            found += arxiv_query(ids=ids[i:i + 50], max_results=50)
+            if i + 50 < len(ids):
+                time.sleep(3)  # arXiv API etiquette
+    else:
+        found = arxiv_query(search=search, max_results=max_results)
+    folder_map = folder_map or {}
+    with _lock:
+        db = load_db()
+        db.setdefault("folders", [])
+        for p in found:
+            old = db["papers"].get(p["id"], {})
+            for k in KEEP_FIELDS:
+                if k in old:
+                    p[k] = old[k]
+            p.setdefault("likes", 0)
+            p.setdefault("views", 0)
+            p.setdefault("added_at", int(time.time()))
+            p["tags"] = sorted(set(p.get("tags", [])) | ({tag} if tag else set()))
+            fs = set(p.get("folders", [])) | set(folder_map.get(p["id"], []))
+            p["folders"] = sorted(fs)
+            for f in fs:
+                if f not in db["folders"]:
+                    db["folders"].append(f)
+            # "discover" = fetched by the recommender, not yet in your library
+            if source == "library" or old.get("source", "discover") == "library" and old:
+                p["source"] = "library"
+            else:
+                p["source"] = old.get("source", "discover")
+            p["synced_at"] = int(time.time())
+            db["papers"][p["id"]] = p
+        save_db(db)
+    return found
+
+
+# ----------------------------------------------------------------- recommendations
+def build_recommender(db=None):
+    db = db or load_db()
+    papers = db["papers"]
+    return recommend.Recommender(papers, recommend.load_extras(PAPERS_DIR, papers.keys()))
+
+
+def refresh_discover():
+    rec = build_recommender()
+    q = recommend.discover_query(rec)
+    if not q:
+        return {"fetched": 0, "query": None}
+    found = sync(search=q, max_results=40, source="discover")
+    with _lock:
+        db = load_db()
+        db["discover_at"] = int(time.time())
+        db["discover_query"] = q
+        save_db(db)
+    return {"fetched": len(found), "query": q}
+
+
+def promote(p):
+    """Interacting with a discovered paper moves it into your library."""
+    p["source"] = "library"
+
+
+# ----------------------------------------------------------------- library import
+ID_RE = re.compile(r"(?<![\d.])(\d{4}\.\d{4,5})(?:v\d+)?(?![\d])")
+
+
+def ids_in(text):
+    out = []
+    for m in ID_RE.finditer(str(text)):
+        if m.group(1) not in out:
+            out.append(m.group(1))
+    return out
+
+
+def parse_library(text, default_folder=None):
+    """Turn an exported library into {arxiv_id: [folders]}.
+
+    Accepts:
+      * JSON: {"folders": {"Name": [ids|urls|{id..}]}} / {"Name": [...]} /
+              [{"id"|"arxiv_id"|"url": ..., "folder"|"folders"|"collection": ...}]
+      * Markdown/plain text: lines '# Folder name' start a folder, any arXiv IDs/URLs below go into it
+      * BibTeX, CSV, HTML (e.g. a saved library page): every arXiv ID found
+    """
+    result = {}
+
+    def add(pid, folder):
+        lst = result.setdefault(pid, [])
+        if folder and folder not in lst:
+            lst.append(folder)
+
+    text = text.strip()
+    data = None
+    if text[:1] in "[{":
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            data = None
+    if data is not None:
+        def walk(node, folder):
+            if isinstance(node, str):
+                for i in ids_in(node):
+                    add(i, folder)
+            elif isinstance(node, list):
+                for x in node:
+                    walk(x, folder)
+            elif isinstance(node, dict):
+                f = node.get("folder") or node.get("collection") or node.get("list")
+                fs = node.get("folders") or node.get("collections")
+                pid_src = " ".join(str(node.get(k, "")) for k in ("id", "arxiv_id", "arxivId", "paperId", "url", "link", "universal_paper_id"))
+                pids = ids_in(pid_src)
+                if pids:
+                    names = []
+                    if isinstance(f, str):
+                        names.append(f)
+                    if isinstance(fs, list):
+                        names += [x if isinstance(x, str) else x.get("name", "") for x in fs]
+                    for pid in pids:
+                        add(pid, folder)
+                        for n in names:
+                            if n:
+                                add(pid, n)
+                    return
+                for k, v in node.items():
+                    if k in ("folders", "collections", "lists") and isinstance(v, dict):
+                        for name, items in v.items():
+                            walk(items, name)
+                    elif k in ("folders", "collections", "lists") and isinstance(v, list):
+                        for fo in v:
+                            if isinstance(fo, dict):
+                                walk(fo.get("papers") or fo.get("items") or fo.get("ids") or [], fo.get("name") or fo.get("title") or folder)
+                    elif isinstance(v, (list, dict)) and k not in ("papers", "items", "ids", "bookmarks"):
+                        walk(v, k)
+                    else:
+                        walk(v, folder)
+        walk(data, default_folder)
+    else:
+        folder = default_folder
+        for line in text.splitlines():
+            h = re.match(r"^\s*#{1,6}\s+(.+?)\s*$", line)
+            if h and not ids_in(h.group(1)):
+                folder = h.group(1)
+                continue
+            for i in ids_in(line):
+                add(i, folder)
+    return result
+
+
+def ensure_pdf(pid):
+    d = paper_dir(pid)
+    path = os.path.join(d, "paper.pdf")
+    if is_local(pid):
+        if not os.path.exists(path):
+            raise RuntimeError("the PDF for this private paper is missing; import it again")
+        return path
+    if not os.path.exists(path) or os.path.getsize(path) < 1000:
+        data = http_get("https://arxiv.org/pdf/" + pid, timeout=120)
+        if not data.startswith(b"%PDF"):
+            raise RuntimeError("arXiv did not return a PDF for " + pid)
+        with open(path + ".part", "wb") as f:
+            f.write(data)
+        os.replace(path + ".part", path)
+    return path
+
+
+def ensure_tex(pid):
+    """Fetch + parse the arXiv LaTeX source once. Returns structure items, or None if no source."""
+    if is_local(pid):
+        return None
+    d = paper_dir(pid)
+    sj = os.path.join(d, "structure.json")
+    if os.path.exists(sj):
+        return read_json(sj, [])
+    if os.path.exists(os.path.join(d, "nosrc")):
+        return None
+    raw = os.path.join(d, "eprint.bin")  # kept compressed, never extracted to disk
+    if not os.path.exists(raw):
+        data = http_get("https://arxiv.org/e-print/" + pid, timeout=120)
+        with open(raw, "wb") as f:
+            f.write(data)
+    with open(raw, "rb") as f:
+        data = f.read()
+    try:
+        items = texsrc.build(data, d)
+    except Exception as e:
+        sys.stderr.write("tex parse failed for %s: %s\n" % (pid, e))
+        items = None
+    if items is None:
+        open(os.path.join(d, "nosrc"), "w").close()
+    return items
+
+
+# ----------------------------------------------------------------- Claude Code
+CITE_RULES = (
+    "Citations: back every factual statement about the paper with a citation in exactly this form: "
+    "[[p.N \"verbatim quote\"]] where N is the page number from the '=== Page N ===' marker and the quote is "
+    "4-15 consecutive words copied EXACTLY from that page (same words, same order, original language). "
+    "The reader app checks every quote against the PDF and turns it into a clickable jump link; a quote that is "
+    "not verbatim is flagged to the reader as unverified. Put citations right after the claim they support. "
+)
+
+STRUCT_RULES = (
+    "Structure: if ./paper_structure.md exists, it is the paper's LaTeX source converted to text with the "
+    "official numbering of sections, figures and tables (figure/table captions and LaTeX tables included). Use it "
+    "to understand the paper's organisation and to read tables precisely. When you mention a section, figure or "
+    "table, write it as a tag: [[sec:3.2]], [[fig:4]], [[tab:2]] (numbers exactly as in paper_structure.md; "
+    "appendix sections look like [[sec:A.1]]). The app turns these into links that jump to that place in the PDF. "
+    "Always use these tags instead of writing 'Section 3.2' or 'Table 2' as plain text. "
+    "Quotes inside [[p.N \"...\"]] must still be copied from paper.txt, because they are checked against the PDF text. "
+)
+
+SYSTEM_CHAT = (
+    "You are the research assistant inside betaXiv, an arXiv paper reader. In your working directory: "
+    "./paper.txt is the full text of the paper split by '=== Page N ===' markers whose numbers match the "
+    "PDF viewer's pages; ./paper.pdf is the original PDF (use it only to inspect figures or tables the text "
+    "extraction garbles; if paper.txt is missing, read the PDF instead); ./meta.json is metadata.\n"
+    "Accuracy rules:\n"
+    "1. Never answer about the paper from memory. Before answering, locate the relevant passages in paper.txt "
+    "(Grep for key terms, then Read the surrounding lines).\n"
+    "2. " + CITE_RULES + "\n"
+    "3. If the paper does not state something, say so plainly instead of guessing. If you add background "
+    "knowledge that is not in the paper, label it 'Outside the paper:'.\n"
+    "4. Copy numbers exactly as the paper writes them and cite where they appear.\n"
+    "5. " + STRUCT_RULES + "\n"
+    "Use Markdown and LaTeX ($...$, $$...$$) for math. Be concise. Answer in the language the user writes in, "
+    "but keep quotes in the paper's original language."
+)
+
+SYSTEM_BLOG = (
+    "You write the 'Overview' blog post for a paper on betaXiv, an arXiv reader. ./paper.txt holds the full "
+    "text split by '=== Page N ===' markers (./paper.pdf is the original; read it if paper.txt is missing). "
+    "Read the whole paper first. Then output ONLY the blog post in Markdown, no preamble. Structure: a "
+    "one-paragraph TL;DR; '## Background & Motivation'; '## Method' (with key equations in LaTeX $$...$$ where "
+    "useful); '## Key Results' (include a Markdown table of headline numbers); '## Why It Matters'; "
+    "'## Limitations & Open Questions'. Aim for ~900-1300 words, accurate to the paper, accessible to an ML "
+    "grad student. " + CITE_RULES + "Cite each key number and claim, but not inside tables or headings. " + STRUCT_RULES
+)
+
+
+SYSTEM_SKIM = (
+    "You help a reader skim a paper on betaXiv. ./paper.txt holds the full text split by '=== Page N ===' "
+    "markers. Read it, then pick the sentences that best state the paper's GOAL (problem, aim, contribution), "
+    "its METHOD (what they actually do or build) and its RESULTS (main findings, headline numbers). Choose 3-5 "
+    "sentences of each type from across the whole paper, not only the abstract. Each quote must be ONE complete "
+    "sentence copied character-for-character from paper.txt (fix only line-break hyphenation), and 'page' must be "
+    "the page marker it appears under. Output ONLY a JSON array, no prose and no code fence, like: "
+    '[{"type":"goal","page":1,"quote":"..."},{"type":"method","page":3,"quote":"..."}]'
+)
+
+
+def _norm(s):
+    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", s).lower())
+
+
+def abstract_from_text(first_pages):
+    """Best-effort abstract for private uploads: the text after an 'Abstract' heading on the first pages."""
+    t = "\n".join(first_pages)
+    m = re.search(r"(?im)^\s*(?:a\s?b\s?s\s?t\s?r\s?a\s?c\s?t)\b[\s.:\u2014-]*", t)
+    if not m:
+        return ""
+    rest = t[m.end():]
+    end = re.search(r"(?im)^\s*(?:(?:1|I)\.?\s+introduction|introduction\s*$|keywords?\b|index terms\b|ccs concepts\b|categories and subject descriptors|pvldb reference format|acm reference format)", rest)
+    body = rest[:end.start()] if end else rest[:2500]
+    body = re.sub(r"-\n(?=[a-z])", "", body)  # join hyphenated line breaks
+    body = re.sub(r"\s+", " ", body).strip()
+    return body[:3000] if len(body) > 200 else ""
+
+
+def page_texts(pid):
+    f = os.path.join(paper_dir(pid), "paper.txt")
+    if not os.path.exists(f):
+        return []
+    with open(f) as fh:
+        parts = re.split(r"^=== Page (\d+) ===\s*$", fh.read(), flags=re.M)
+    return [_norm(parts[i + 1]) for i in range(1, len(parts) - 1, 2)]
+
+
+def check_skim(pid, items):
+    """Keep only quotes that really are in the paper; fix the page when the model got it wrong."""
+    pages, out = page_texts(pid), []
+    for it in items:
+        if not isinstance(it, dict) or it.get("type") not in ("goal", "method", "result"):
+            continue
+        q = str(it.get("quote", "")).strip()
+        n = _norm(q)
+        if len(n) < 12:
+            continue
+        try:
+            pg = int(it.get("page") or 0)
+        except (TypeError, ValueError):
+            pg = 0
+        if pages:
+            probe = n[:max(40, int(len(n) * 0.6))]
+            hits = [i + 1 for i, t in enumerate(pages) if probe in t]
+            if not hits:
+                continue
+            if pg not in hits:
+                pg = hits[0]
+        out.append({"type": it["type"], "page": pg, "quote": q})
+    return out
+
+
+def claude_cmd(system, session_id=None, model=None, add_dirs=()):
+    cmd = [
+        CLAUDE_BIN, "-p",
+        "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+        "--append-system-prompt", system,
+        "--allowedTools", "Read", "Glob", "Grep",
+        "--disallowedTools", "Bash", "Edit", "Write", "WebFetch", "WebSearch", "NotebookEdit",
+    ]
+    if model or CLAUDE_MODEL:
+        cmd += ["--model", model or CLAUDE_MODEL]
+    for extra in add_dirs:
+        cmd += ["--add-dir", extra]
+    if session_id:
+        cmd += ["--resume", session_id]
+    return cmd
+
+
+def run_claude_stream(pid, prompt, system, session_id=None, model=None, add_dirs=()):
+    """Yield ('text', str) / ('tool', str) / ('session', id) / ('error', str) / ('done', None)."""
+    d = paper_dir(pid)
+    ensure_pdf(pid)
+    try:
+        ensure_tex(pid)
+    except Exception as e:
+        sys.stderr.write("no LaTeX structure for %s: %s\n" % (pid, e))
+    db = load_db()
+    meta = db["papers"].get(pid) or db["papers"].get(base_id(pid)) or {"id": pid}
+    write_json(os.path.join(d, "meta.json"), meta)
+    proc = subprocess.Popen(
+        claude_cmd(system, session_id, model, add_dirs) + ["--", prompt],
+        cwd=d, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+        text=True, bufsize=1,
+    )
+    got_text = False
+    for line in proc.stdout:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        t = ev.get("type")
+        if t == "system" and ev.get("session_id"):
+            yield ("session", ev["session_id"])
+        elif t == "stream_event":
+            e = ev.get("event", {})
+            if e.get("type") == "content_block_delta" and e.get("delta", {}).get("type") == "text_delta":
+                got_text = True
+                yield ("text", e["delta"]["text"])
+            elif e.get("type") == "content_block_start":
+                cb = e.get("content_block", {})
+                if cb.get("type") == "tool_use":
+                    yield ("tool", cb.get("name", "tool"))
+                elif cb.get("type") == "text" and got_text:
+                    yield ("text", "\n\n")
+        elif t == "result":
+            if ev.get("session_id"):
+                yield ("session", ev["session_id"])
+            if ev.get("is_error"):
+                yield ("error", str(ev.get("result") or "Claude Code returned an error"))
+    proc.wait()
+    if proc.returncode not in (0, None) and not got_text:
+        err = proc.stderr.read()[-800:]
+        yield ("error", "claude exited %s: %s" % (proc.returncode, err))
+    yield ("done", None)
+
+
+# ----------------------------------------------------------------- HTTP
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, directory=STATIC, **kw)
+
+    def end_headers(self):
+        # static app files: always revalidate so edits show up without a hard reload
+        if not self.path.startswith("/api/"):
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write("[%s] %s\n" % (time.strftime("%H:%M:%S"), fmt % args))
+
+    # -- helpers
+    def send_json(self, obj, code=200):
+        body = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def body_json(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        return json.loads(self.rfile.read(n) or b"{}")
+
+    def sse_start(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+
+    def sse(self, event, data):
+        self.wfile.write(("event: %s\ndata: %s\n\n" % (event, json.dumps(data, ensure_ascii=False))).encode())
+        self.wfile.flush()
+
+    # -- routes
+    def do_GET(self):
+        u = urllib.parse.urlparse(self.path)
+        path, q = u.path, urllib.parse.parse_qs(u.query)
+        try:
+            if path == "/api/models":
+                for m in MODE_MODEL:
+                    if m not in _models:
+                        probe_model(m)
+                return self.send_json({m: {"id": _models.get(m, ""), "label": model_label(_models.get(m, ""))} for m in MODE_MODEL})
+            if path == "/api/papers":
+                db = load_db()
+                lib = [p for p in db["papers"].values() if p.get("source", "library") == "library"]
+                now = time.time()
+                for p in lib:
+                    p["hot"] = round(recommend.hot_score(p, now), 5)
+                return self.send_json(sorted(lib, key=lambda p: p["published"], reverse=True))
+            if path == "/api/recommend":
+                db = load_db()
+                rec = build_recommender(db)
+                if not rec.has_profile():
+                    return self.send_json({"cold": True, "items": [], "interests": []})
+                items = []
+                for r in rec.for_you(limit=int(q.get("limit", ["40"])[0])):
+                    p = dict(db["papers"][r["id"]])
+                    p.update(rec=r)
+                    items.append(p)
+                return self.send_json({"cold": False, "items": items, "interests": rec.top_terms(12),
+                                       "categories": rec.top_categories(3), "discover_at": db.get("discover_at"),
+                                       "discover_query": db.get("discover_query")})
+            m = re.fullmatch(r"/api/paper/(.+)/structure", path)
+            if m:
+                try:
+                    items = ensure_tex(safe_id(m.group(1)))
+                except Exception as e:
+                    return self.send_json({"available": False, "items": [], "error": str(e)})
+                return self.send_json({"available": items is not None, "items": items or []})
+            m = re.fullmatch(r"/api/similar/(.+)", path)
+            if m:
+                pid = safe_id(m.group(1))
+                db = load_db()
+                rec = build_recommender(db)
+                out = []
+                for s in rec.similar(pid, k=int(q.get("k", ["6"])[0])):
+                    p = db["papers"][s["id"]]
+                    out.append({"id": p["id"], "title": p["title"], "authors": p["authors"][:3], "published": p["published"],
+                                "sim": s["sim"], "source": p.get("source", "library")})
+                return self.send_json(out)
+            if path == "/api/folders":
+                return self.send_json(load_db().get("folders", []))
+            m = re.fullmatch(r"/api/paper/(.+)", path)
+            if m:
+                pid = safe_id(m.group(1))
+                with _lock:
+                    db = load_db()
+                    p = db["papers"].get(pid)
+                    if p:
+                        p["views"] = p.get("views", 0) + 1
+                        p["opened_at"] = int(time.time())
+                        promote(p)
+                        save_db(db)
+                if not p:
+                    sync(ids=[pid])
+                    p = load_db()["papers"].get(base_id(pid))
+                if not p:
+                    return self.send_json({"error": "not found"}, 404)
+                d = paper_dir(pid)
+                p = dict(p)
+                p["has_blog"] = os.path.exists(os.path.join(d, "blog.md"))
+                p["comments"] = read_json(os.path.join(d, "comments.json"), [])
+                p["chat"] = read_json(os.path.join(d, "chat.json"), {"messages": []})
+                p["annotations"] = read_json(os.path.join(d, "annotations.json"), [])
+                p["has_text"] = os.path.exists(os.path.join(d, "paper.txt"))
+                nf = os.path.join(d, "notes.md")
+                p["notes_text"] = open(nf).read() if os.path.exists(nf) else ""
+                return self.send_json(p)
+            m = re.fullmatch(r"/api/pdf/(.+)", path)
+            if m:
+                pdf = ensure_pdf(safe_id(m.group(1)))
+                with open(pdf, "rb") as f:
+                    data = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/pdf")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "max-age=86400")
+                self.end_headers()
+                return self.wfile.write(data)
+            m = re.fullmatch(r"/api/skim/(.+)", path)
+            if m:
+                pid = safe_id(m.group(1))
+                f = os.path.join(paper_dir(pid), "skim.json")
+                if os.path.exists(f) and not q.get("regen"):
+                    return self.send_json({"items": read_json(f, []), "cached": True})
+                if not q.get("run"):
+                    return self.send_json({"items": None})
+                return self.stream_skim(pid, f)
+            m = re.fullmatch(r"/api/blog/(.+)", path)
+            if m:
+                pid = safe_id(m.group(1))
+                f = os.path.join(paper_dir(pid), "blog.md")
+                if os.path.exists(f) and not q.get("regen"):
+                    with open(f) as fh:
+                        return self.send_json({"markdown": fh.read(), "cached": True})
+                return self.stream_blog(pid, f)
+            if path.startswith("/api/"):
+                return self.send_json({"error": "no route"}, 404)
+            if path.startswith("/abs/") or path == "/bookmarks":
+                self.path = "/index.html"
+            return super().do_GET()
+        except BrokenPipeError:
+            pass
+        except Exception as e:
+            try:
+                self.send_json({"error": str(e)}, 500)
+            except Exception:
+                pass
+
+    def cors_origin(self):
+        o = self.headers.get("Origin", "")
+        return o if o in UPLOAD_ORIGINS else None
+
+    def do_OPTIONS(self):
+        path = urllib.parse.urlparse(self.path).path
+        o = self.cors_origin()
+        if path != "/api/upload-private" or not o:
+            self.send_response(403)
+            self.end_headers()
+            return
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", o)
+        self.send_header("Access-Control-Allow-Methods", "POST")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Private-Network", "true")
+        self.send_header("Access-Control-Max-Age", "600")
+        self.send_header("Vary", "Origin")
+        self.end_headers()
+
+    def upload_private(self):
+        """Raw PDF body + ?meta=<json>, sent by the bookmarklet from the user's own alphaXiv tab."""
+        o = self.cors_origin()
+        def reply(obj, code=200):
+            body = json.dumps(obj, ensure_ascii=False).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            if o:
+                self.send_header("Access-Control-Allow-Origin", o)
+                self.send_header("Vary", "Origin")
+            self.end_headers()
+            self.wfile.write(body)
+        if not o:
+            return reply({"error": "origin not allowed"}, 403)
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > MAX_UPLOAD:
+            return reply({"error": "bad size"}, 413)
+        data = self.rfile.read(n)
+        if not data.startswith(b"%PDF"):
+            return reply({"error": "not a PDF"}, 400)
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        meta = json.loads((q.get("meta") or ["{}"])[0])
+        pid = safe_id("ax-" + str(meta.get("uuid", "")).lower())
+        d = paper_dir(pid)
+        with open(os.path.join(d, "paper.pdf.part"), "wb") as f:
+            f.write(data)
+        os.replace(os.path.join(d, "paper.pdf.part"), os.path.join(d, "paper.pdf"))
+        clean = lambda s, k=400: re.sub(r"\s+", " ", str(s or "")).strip()[:k]
+        date = clean(meta.get("date"), 40) or time.strftime("%Y-%m-%dT00:00:00Z")
+        folders = [clean(f, 80) for f in (meta.get("folders") or []) if clean(f, 80)]
+        status = meta.get("status") if meta.get("status") in ("to-read", "reading", "read") else None
+        with _lock:
+            db = load_db()
+            db.setdefault("folders", [])
+            old = db["papers"].get(pid, {})
+            p = {"id": pid, "version": "", "title": clean(meta.get("title")) or "Untitled upload",
+                 "abstract": clean(meta.get("abstract"), 4000), "authors": [clean(a, 120) for a in (meta.get("authors") or [])][:60],
+                 "published": date, "updated": date, "categories": [], "primary": "private",
+                 "comment": "Private upload imported from alphaXiv", "local": True}
+            for k in KEEP_FIELDS:
+                if k in old:
+                    p[k] = old[k]
+            p.setdefault("likes", 0)
+            p.setdefault("views", 0)
+            p.setdefault("added_at", int(time.time()))
+            p.setdefault("tags", [])
+            p["folders"] = sorted(set(p.get("folders", [])) | set(folders))
+            for f in p["folders"]:
+                if f not in db["folders"]:
+                    db["folders"].append(f)
+            if status:
+                p["status"] = status
+            p["source"] = "library"
+            p["bookmarked"] = True
+            p["synced_at"] = int(time.time())
+            db["papers"][pid] = p
+            save_db(db)
+        return reply({"ok": True, "id": pid, "bytes": n})
+
+    def do_POST(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path == "/api/upload-private":
+            try:
+                return self.upload_private()
+            except Exception as e:
+                try:
+                    self.send_json({"error": str(e)}, 500)
+                except Exception:
+                    pass
+                return
+        try:
+            body = self.body_json()
+            if path == "/api/sync":
+                raw = [i for i in re.split(r"[\s,]+", body.get("ids", "")) if i.strip()]
+                ids = [safe_id(re.sub(r"^(https?://)?(www\.)?(arxiv|alphaxiv)\.org/(abs|pdf|overview)/", "", i).removesuffix(".pdf")) for i in raw]
+                search = body.get("query") or (None if ids else DEFAULT_SYNC_QUERY)
+                found = sync(search=search, ids=ids or None, max_results=int(body.get("max", 30)), tag=body.get("tag"))
+                return self.send_json({"synced": len(found), "ids": [p["id"] for p in found]})
+            if path == "/api/import":
+                fmap = parse_library(body.get("text", ""), (body.get("folder") or "").strip() or None)
+                for extra in body.get("extra_ids") or []:  # library papers that sit in no folder
+                    for i in ids_in(str(extra)):
+                        fmap.setdefault(i, [])
+                if not fmap:
+                    return self.send_json({"error": "No arXiv IDs found in the imported data."}, 400)
+                found = sync(ids=list(fmap), folder_map=fmap)
+                got = {p["id"] for p in found}
+                status = {k: v for k, v in (body.get("status") or {}).items() if v in ("to-read", "reading", "read")}
+                with _lock:  # an imported library is a set of bookmarks
+                    db = load_db()
+                    for k in got:
+                        if k in db["papers"]:
+                            db["papers"][k]["bookmarked"] = True
+                    for k, v in status.items():
+                        p = db["papers"].get(k) or db["papers"].get(base_id(k))
+                        if p:
+                            p["status"] = v
+                    save_db(db)
+                return self.send_json({"synced": len(got), "found": len(fmap), "status_set": len(status),
+                                       "missing": [i for i in fmap if i not in got],
+                                       "folders": sorted({f for fs in fmap.values() for f in fs})})
+            if path == "/api/folders":
+                act, name = body.get("action"), (body.get("name") or "").strip()[:80]
+                with _lock:
+                    db = load_db()
+                    fl = db.setdefault("folders", [])
+                    if act == "create" and name and name not in fl:
+                        fl.append(name)
+                    elif act == "delete":
+                        db["folders"] = [f for f in fl if f != name]
+                        for p in db["papers"].values():
+                            p["folders"] = [f for f in p.get("folders", []) if f != name]
+                    elif act == "rename":
+                        new = (body.get("to") or "").strip()[:80]
+                        if new:
+                            db["folders"] = [new if f == name else f for f in fl]
+                            for p in db["papers"].values():
+                                p["folders"] = [new if f == name else f for f in p.get("folders", [])]
+                    save_db(db)
+                return self.send_json(db["folders"])
+            m = re.fullmatch(r"/api/paper/(.+)/meta", path)
+            if m:
+                pid = safe_id(m.group(1))
+                with _lock:
+                    db = load_db()
+                    p = db["papers"][pid]
+                    promote(p)
+                    if "status" in body:
+                        p["status"] = body["status"] if body["status"] in ("", "to-read", "reading", "read") else ""
+                    if "folders" in body:
+                        p["folders"] = sorted({str(f)[:80] for f in body["folders"]})
+                        for f in p["folders"]:
+                            if f not in db.setdefault("folders", []):
+                                db["folders"].append(f)
+                    if "tags" in body:
+                        p["tags"] = sorted({str(t).strip()[:40] for t in body["tags"] if str(t).strip()})
+                    save_db(db)
+                return self.send_json(p)
+            if path == "/api/discover":
+                return self.send_json(refresh_discover())
+            m = re.fullmatch(r"/api/paper/(.+)/dismiss", path)
+            if m:
+                pid = safe_id(m.group(1))
+                with _lock:
+                    db = load_db()
+                    p = db["papers"][pid]
+                    p["dismissed"] = not p.get("dismissed", False)
+                    save_db(db)
+                return self.send_json(p)
+            m = re.fullmatch(r"/api/paper/(.+)/text", path)
+            if m:
+                pages = [str(t) for t in body.get("pages", [])][:2000]
+                txt = "".join("=== Page %d ===\n%s\n\n" % (i + 1, t.strip()) for i, t in enumerate(pages))
+                if 0 < len(txt) < 20_000_000:
+                    pid = safe_id(m.group(1))
+                    with open(os.path.join(paper_dir(pid), "paper.txt"), "w") as f:
+                        f.write(txt)
+                    if is_local(pid):  # private uploads come without an abstract
+                        with _lock:
+                            db = load_db()
+                            p = db["papers"].get(pid)
+                            if p is not None and len(p.get("abstract") or "") < 40:
+                                p["abstract"] = abstract_from_text(pages[:2])
+                                save_db(db)
+                return self.send_json({"ok": True, "pages": len(pages)})
+            m = re.fullmatch(r"/api/paper/(.+)/annotations", path)
+            if m:
+                pid = safe_id(m.group(1))
+                f = os.path.join(paper_dir(pid), "annotations.json")
+                with _lock:
+                    anns = read_json(f, [])
+                    act = body.get("action", "add")
+                    if act == "add":
+                        anns.append({
+                            "id": "a%d" % int(time.time() * 1000), "page": int(body["page"]),
+                            "rects": body.get("rects", [])[:200], "text": body.get("text", "")[:3000],
+                            "color": body.get("color", "yellow"), "note": body.get("note", "")[:5000],
+                            "ts": int(time.time()),
+                        })
+                    elif act == "update":
+                        for a in anns:
+                            if a["id"] == body.get("id"):
+                                for k in ("note", "color"):
+                                    if k in body:
+                                        a[k] = body[k]
+                    elif act == "delete":
+                        anns = [a for a in anns if a["id"] != body.get("id")]
+                    write_json(f, anns)
+                return self.send_json(anns)
+            m = re.fullmatch(r"/api/paper/(.+)/(like|bookmark)", path)
+            if m:
+                pid, act = safe_id(m.group(1)), m.group(2)
+                with _lock:
+                    db = load_db()
+                    p = db["papers"][pid]
+                    promote(p)
+                    if act == "like":
+                        p["liked"] = not p.get("liked", False)
+                        p["likes"] = max(0, p.get("likes", 0) + (1 if p["liked"] else -1))
+                    else:
+                        p["bookmarked"] = not p.get("bookmarked", False)
+                    save_db(db)
+                return self.send_json(p)
+            m = re.fullmatch(r"/api/paper/(.+)/comments", path)
+            if m:
+                pid = safe_id(m.group(1))
+                f = os.path.join(paper_dir(pid), "comments.json")
+                with _lock:
+                    cs = read_json(f, [])
+                    c = {
+                        "id": "c%d" % int(time.time() * 1000),
+                        "author": (body.get("author") or "You")[:60],
+                        "text": body.get("text", "")[:5000],
+                        "quote": body.get("quote", "")[:1000],
+                        "page": body.get("page"),
+                        "parent": body.get("parent"),
+                        "votes": 0,
+                        "ts": int(time.time()),
+                    }
+                    cs.append(c)
+                    write_json(f, cs)
+                return self.send_json(cs)
+            m = re.fullmatch(r"/api/paper/(.+)/comments/(c\d+)/vote", path)
+            if m:
+                pid = safe_id(m.group(1))
+                f = os.path.join(paper_dir(pid), "comments.json")
+                with _lock:
+                    cs = read_json(f, [])
+                    for c in cs:
+                        if c["id"] == m.group(2):
+                            c["votes"] += int(body.get("delta", 1))
+                    write_json(f, cs)
+                return self.send_json(cs)
+            m = re.fullmatch(r"/api/paper/(.+)/notes", path)
+            if m:
+                with open(os.path.join(paper_dir(safe_id(m.group(1))), "notes.md"), "w") as fh:
+                    fh.write(str(body.get("text", ""))[:200000])
+                return self.send_json({"ok": True})
+            m = re.fullmatch(r"/api/chat/(.+)/reset", path)
+            if m:
+                write_json(os.path.join(paper_dir(safe_id(m.group(1))), "chat.json"), {"messages": []})
+                return self.send_json({"ok": True})
+            m = re.fullmatch(r"/api/chat/(.+)", path)
+            if m:
+                return self.stream_chat(safe_id(m.group(1)), body)
+            return self.send_json({"error": "no route"}, 404)
+        except BrokenPipeError:
+            pass
+        except Exception as e:
+            try:
+                self.send_json({"error": str(e)}, 500)
+            except Exception:
+                pass
+
+    # -- streaming endpoints
+    def stream_chat(self, pid, body):
+        d = paper_dir(pid)
+        chat_file = os.path.join(d, "chat.json")
+        chat = read_json(chat_file, {"messages": []})
+        question = body.get("message", "").strip()
+        quote = body.get("quote", "").strip()
+        prompt = question
+        if quote:
+            prompt = 'Regarding this passage from the paper%s:\n"""\n%s\n"""\n\n%s' % (
+                (" (page %s)" % body["page"]) if body.get("page") else "", quote, question or "Explain this passage.")
+        mode = "fast" if body.get("mode") == "fast" else "smart"
+        model = MODE_MODEL[mode]
+        add_dirs, ref_meta = [], []
+        db = load_db()["papers"]
+        for rid in (body.get("refs") or [])[:4]:
+            try:
+                rid = safe_id(rid)
+                ensure_pdf(rid)
+            except Exception:
+                continue
+            rd = paper_dir(rid)
+            add_dirs.append(rd)
+            rp = db.get(rid) or db.get(base_id(rid)) or {}
+            ref_meta.append({"id": rid, "title": rp.get("title", rid)})
+            has_txt = os.path.exists(os.path.join(rd, "paper.txt"))
+            prompt += "\n\n[The user also attached arXiv:%s \"%s\". Its files are in %s (%s). Read it before " \
+                      "answering. Cite the CURRENT paper with [[p.N \"...\"]] tags as usual; for the attached paper, " \
+                      "name it and give its page in plain text, e.g. (%s, p.4), without [[...]] tags.]" % (
+                          rid, rp.get("title", rid), rd, "paper.txt" if has_txt else "paper.pdf", rid)
+        self.sse_start()
+        answer, sid = [], chat.get("session_id")
+        tools = []
+        try:
+            for kind, val in run_claude_stream(pid, prompt, SYSTEM_CHAT, sid, model, add_dirs):
+                if kind == "text":
+                    answer.append(val)
+                    self.sse("delta", val)
+                elif kind == "tool":
+                    tools.append(val)
+                    self.sse("tool", val)
+                elif kind == "session":
+                    sid = val
+                elif kind == "error":
+                    answer.append("\n\n> ⚠️ " + val)
+                    self.sse("error", val)
+                elif kind == "done":
+                    break
+        finally:
+            if not "".join(answer).strip():
+                answer = ["> ⚠️ No answer came back from Claude Code. Check that `claude auth login` succeeded, then ask again."]
+            chat["session_id"] = sid
+            chat["messages"].append({"role": "user", "text": question, "quote": quote, "refs": ref_meta, "ts": int(time.time())})
+            chat["messages"].append({"role": "assistant", "text": "".join(answer), "tools": tools, "ts": int(time.time())})
+            write_json(chat_file, chat)
+        self.sse("done", {"session_id": sid})
+
+    def stream_skim(self, pid, out_file):
+        self.sse_start()
+        parts = []
+        for kind, val in run_claude_stream(pid, "Skim ./paper.txt now and output the JSON array.", SYSTEM_SKIM):
+            if kind == "text":
+                parts.append(val)
+            elif kind == "tool":
+                self.sse("tool", val)
+            elif kind == "error":
+                self.sse("error", val)
+            elif kind == "done":
+                break
+        raw = "".join(parts)
+        items = []
+        m = re.search(r"\[.*\]", raw, re.S)
+        if m:
+            try:
+                items = check_skim(pid, json.loads(m.group(0)))
+            except json.JSONDecodeError:
+                self.sse("error", "Could not parse the skim result")
+        if items:
+            write_json(out_file, items)
+        self.sse("done", {"items": items})
+
+    def stream_blog(self, pid, out_file):
+        self.sse_start()
+        parts = []
+        for kind, val in run_claude_stream(pid, "Write the Overview blog post for ./paper.pdf now.", SYSTEM_BLOG):
+            if kind == "text":
+                parts.append(val)
+                self.sse("delta", val)
+            elif kind == "tool":
+                self.sse("tool", val)
+            elif kind == "error":
+                self.sse("error", val)
+            elif kind == "done":
+                break
+        md = "".join(parts).strip()
+        if len(md) > 200:
+            with open(out_file, "w") as f:
+                f.write(md)
+        self.sse("done", {})
+
+
+def main():
+    port = 8787
+    if "--port" in sys.argv:
+        port = int(sys.argv[sys.argv.index("--port") + 1])
+    if not load_db()["papers"]:
+        try:
+            print("First run: syncing OLMo papers from arXiv…")
+            sync(search=DEFAULT_SYNC_QUERY, max_results=40, tag="olmo")
+        except Exception as e:
+            print("initial sync failed:", e)
+    def auto_discover():
+        db = load_db()
+        if time.time() - db.get("discover_at", 0) > 12 * 3600:
+            try:
+                r = refresh_discover()
+                if r["query"]:
+                    print("Discover: fetched %d fresh papers for your interests" % r["fetched"])
+            except Exception as e:
+                print("discover failed:", e)
+    threading.Thread(target=auto_discover, daemon=True).start()
+    threading.Thread(target=lambda: [probe_model(m) for m in MODE_MODEL], daemon=True).start()
+    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    print("betaXiv running at http://localhost:%d" % port)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
