@@ -8,7 +8,7 @@ The AI is your own local [Claude Code](https://claude.com/claude-code) CLI. beta
 - Python 3.9 or newer (standard library only, nothing to `pip install`)
 - Claude Code installed and signed in. Check with `claude --version`.
 - A modern browser. PDF.js, marked and KaTeX load from a CDN, so the first page load needs internet.
-- Optional: Google Chrome, Chromium, Edge or Brave, only for saving web pages (see below).
+- Optional: Google Chrome, Chromium, Edge or Brave, only for saving web pages (see below). The live Web view itself needs no Chrome.
 
 ## Quick start
 
@@ -20,7 +20,7 @@ python3 server.py
 
 Open <http://localhost:8787>.
 
-On the first run it pulls a starter set of papers from arXiv (the OLMo papers) so the feed is not empty. Use another port with `python3 server.py --port 9000`.
+On the first run it pulls a starter set of papers from arXiv (the OLMo papers) so the feed is not empty. Use another port with `python3 server.py --port 9000`. betaXiv also uses the next port (8788, or 9001 in that example) to show saved web pages live.
 
 If chat answers fail with an auth error, run `claude auth login` once and try again.
 
@@ -36,17 +36,19 @@ If chat answers fail with an auth error, run `claude auth login` once and try ag
   - "Show fewer papers like this" teaches For You what to skip.
 
 ### Save a web page
-Some write-ups are only a blog post or a project page, with no arXiv paper. Paste its URL into the search box and press Enter.
-- betaXiv opens the page in a local headless Chrome (a throwaway profile that never touches your own browser) at desktop width. It scrolls to the bottom so lazy images and scroll-reveal sections load, then prints it with the page's on-screen styles and backgrounds, so the PDF looks like the page in your browser. This takes about 10 to 25 seconds.
-- It then opens in the **Web** view: the real site, live, with its own scripts, animations and buttons, scrolling on the left as it does in your browser. Select text to quote, highlight or ask about it; highlights are drawn on the page, and citation chips in answers scroll to the quoted sentence. **PDF** shows the saved copy, and **Original page ↗** links back to the site.
-- Chat, skim and the AI overview read the saved copy, so they work like any paper. The title and description come from the page's metadata.
+Some write-ups are only a blog post or a project page, with no arXiv paper. Paste its URL into the search box and press Enter. It takes about 10 to 25 seconds, then opens like a paper with an **Abstract | Web | PDF** switch.
+- **Web** (the default) is the real site, live: its own scripts, animations and buttons run, and it scrolls on the left as it does in your browser.
+  - Select text to ask, quote, comment or highlight, the same as in a PDF.
+  - Highlights are drawn on the page; click one to change or delete it.
+  - Citation chips in answers scroll the page to the quoted sentence.
+- **PDF** is a copy betaXiv saved with a local headless Chrome (a throwaway profile that never touches your own browser). It scrolls the whole page first so lazy images and scroll-reveal sections load, and prints it with on-screen styles. Chat, skim and the AI overview read this copy, so they work like any paper.
+- **Original page ↗** links back to the site. Saving the same URL again refreshes the copy.
 - The live page is served from the next local port (8788 by default), a separate origin, so its scripts cannot read betaXiv or call its API. Offline, the Web view falls back to a static copy saved alongside the PDF (no scripts).
-- Saving the same URL again refreshes the copy.
-- Pages that need a login, or that load content only as you scroll, may come out incomplete.
+- Pages that need a login show what a signed-out visitor sees. Sites that forbid being embedded will not show in the Web view; use **PDF** or **Original page ↗**.
 
 ### Read a paper
 Click a paper to open the reader.
-- **Abstract / Paper** switch:
+- **Abstract / Paper** switch (**Abstract / Web / PDF** for saved web pages):
   - The Abstract view shows the AI overview (a blog-style write-up with figures and formulas), the table of contents and similar papers.
   - The Paper view is the PDF.
 - In the PDF:
@@ -57,6 +59,7 @@ Click a paper to open the reader.
   - *Explain*, *Translate*, *Comment* or *Copy* it.
   - Save it as a highlight in one of four colors.
   - Switch to *Note* to attach a note to it.
+- **Click a highlight** to change its color, add a note, ask about it, or delete it.
 - The **right-hand rail** opens these panels:
 
   | Panel | What it does |
@@ -85,9 +88,9 @@ Click a paper to open the reader.
 **Bookmarks** (top bar) lists everything you saved.
 - Folders and reading statuses (*To read*, *Reading*, *Read*) are in the sidebar.
 - Library views sort by *Recently added*, *Newest*, *Title* or *Last opened*.
-- On any paper card:
-  - ☆ Save bookmarks it.
-  - 📁 Organize files it into folders.
+- **Bookmark** a paper from the reader toolbar or with ☆ Save on a card. The folder picker opens right away, so you can file it and set its reading status in one step. Click ★ Saved on a card to remove the bookmark.
+- 📁 on a card opens the same picker later. Ticking a folder for a paper you have not bookmarked bookmarks it too.
+- **＋ New folder** in the sidebar or in the picker creates a folder by name, inline.
 
 ### Import a library
 Click **Bookmarks** in the top bar, then **⤓ Import library** at the bottom of the left sidebar (under the folder list). This opens the import dialog.
