@@ -665,7 +665,7 @@ async function renderPaper(id) {
         <div class="seg" id="viewseg"><button data-view="abstract">Abstract</button>${p.has_web ? `<button data-view="web">Web</button><button data-view="paper">PDF</button>` : `<button data-view="paper">Paper</button>`}</div>
         <div class="tb-spacer"></div>
         <div class="pager"><button class="tb" id="prev" title="Previous page">‹</button><input id="pgin" value="1" inputmode="numeric" aria-label="Page"><span id="pgn">/ –</span><button class="tb" id="next" title="Next page">›</button></div>
-        <div class="zoomer"><button class="tb" id="zout" title="Zoom out">−</button><button class="tb" id="zreset" title="Fit width"><span id="zl">Fit</span></button><button class="tb" id="zin" title="Zoom in">+</button></div>
+        <div class="zoomer"><button class="tb" id="zout" title="Zoom out (or ⌘ + scroll)">−</button><button class="tb" id="zreset" title="Fit width"><span id="zl">Fit</span></button><button class="tb" id="zin" title="Zoom in (or ⌘ + scroll)">+</button></div>
         <a class="tb" id="dl" href="${pdfUrl(p)}" download="${p.id}.pdf" title="Download PDF">${ICON.dl}</a>
         <button class="tb" id="print" title="Print">${ICON.print}</button>
         <button class="tb" id="skim-btn" title="Skim: mark goal, method and result sentences">${ICON.skim}</button>
@@ -695,6 +695,7 @@ async function renderPaper(id) {
   $("#share").onclick = () => navigator.clipboard.writeText(location.href).then(() => toast("Link copied"));
   $$("#viewseg button").forEach((b) => (b.onclick = () => setView(b.dataset.view)));
   $("#zin").onclick = () => zoom(0.15); $("#zout").onclick = () => zoom(-0.15);
+  $("#pdf").addEventListener("wheel", wheelZoom, { passive: false });
   $("#zreset").onclick = () => { state.fit = true; layoutPages(); };
   // while a smooth scroll is still running, step from where it is heading, not from where it is
   const navBase = () => (state.nav && Date.now() - state.nav.t < 700 ? state.nav.n : curPage());
@@ -881,11 +882,16 @@ async function layoutPages() {
   $("#pgn").textContent = `/ ${pdf.numPages}`;
   $("#zl").textContent = state.fit ? "Fit" : Math.round(state.scale * 100) + "%";
   box.scrollTop = keepRatio * box.scrollHeight;
-  const io = new IntersectionObserver((ents) => ents.forEach((e) => {
+  observePages(box);
+  drawCommentMarks();
+}
+// render pages as they come near the viewport
+function observePages(box) {
+  state.pageIO?.disconnect();
+  const io = state.pageIO = new IntersectionObserver((ents) => ents.forEach((e) => {
     if (e.isIntersecting && !e.target.dataset.done) { e.target.dataset.done = 1; renderPage(e.target); }
   }), { root: box, rootMargin: "600px 0px" });
   $$(".page", box).forEach((el) => io.observe(el));
-  drawCommentMarks();
 }
 
 async function renderPage(el) {
@@ -898,7 +904,7 @@ async function renderPage(el) {
   c.width = Math.floor(vp.width * dpr); c.height = Math.floor(vp.height * dpr);
   c.style.width = vp.width + "px"; c.style.height = vp.height + "px";
   await page.render({ canvasContext: c.getContext("2d"), viewport: vp, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null }).promise;
-  if (state.pdf !== pdf) return;
+  if (state.pdf !== pdf || vp.scale !== state.scale) return;
   el.innerHTML = ""; el.appendChild(c);
   const tl = document.createElement("div");
   tl.className = "textLayer"; tl.style.width = vp.width + "px"; tl.style.height = vp.height + "px";
@@ -949,7 +955,49 @@ async function goToDest(dest) {
   } catch (e) {}
 }
 
-function zoom(d) { state.fit = false; state.scale = Math.min(3, Math.max(0.5, state.scale + d)); layoutPages(); }
+/* Zoom keeps the point under the cursor (or the middle of the view) where it is. While zooming, the pages
+   already drawn are stretched; once zooming pauses, the visible pages are drawn again at the new size. */
+const ZOOM_MIN = 0.5, ZOOM_MAX = 4;
+function zoomTo(scale, ax, ay) {
+  const box = $("#pdf"); if (!box || !state.pdf) return;
+  scale = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, scale));
+  const r = scale / state.scale; if (Math.abs(r - 1) < 1e-3) return;
+  const br = box.getBoundingClientRect();
+  if (ax == null) { ax = box.clientWidth / 2; ay = box.clientHeight / 2; }
+  // the page under the anchor, and where in it the anchor is
+  let anchor = null;
+  for (const el of $$(".page", box)) {
+    const pr = el.getBoundingClientRect();
+    if (pr.bottom >= br.top + ay) { anchor = { el, fx: (br.left + ax - pr.left) / pr.width, fy: (br.top + ay - pr.top) / pr.height }; break; }
+  }
+  state.fit = false; state.scale = scale;
+  state.pageIO?.disconnect();
+  for (const el of $$(".page", box)) {
+    el.style.width = parseFloat(el.style.width) * r + "px"; el.style.height = parseFloat(el.style.height) * r + "px";
+    const c = el.querySelector("canvas");
+    if (c) { c.style.width = "100%"; c.style.height = "100%"; }
+    // text, links and marks are drawn again with the page; hide them while they do not fit
+    for (const x of el.children) if (x !== c && !x.classList.contains("loading")) x.style.visibility = "hidden";
+    el.dataset.done = "";
+  }
+  if (anchor) {
+    const pr = anchor.el.getBoundingClientRect();
+    box.scrollLeft += pr.left + anchor.fx * pr.width - (br.left + ax);
+    box.scrollTop += pr.top + anchor.fy * pr.height - (br.top + ay);
+  }
+  $("#zl").textContent = Math.round(scale * 100) + "%";
+  clearTimeout(state.zoomT);
+  state.zoomT = setTimeout(() => { observePages(box); drawCommentMarks(); }, 180);
+}
+function zoom(d) { zoomTo(state.scale + d); }
+// Cmd / Ctrl + scroll wheel, and trackpad pinch (which browsers report as Ctrl + wheel)
+function wheelZoom(e) {
+  if (!(e.ctrlKey || e.metaKey) || state.view !== "paper") return;
+  e.preventDefault();
+  const box = e.currentTarget, br = box.getBoundingClientRect();
+  const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * box.clientHeight : e.deltaY;
+  zoomTo(state.scale * Math.exp(-Math.max(-25, Math.min(25, dy)) * 0.01), e.clientX - br.left, e.clientY - br.top);
+}
 function scrollToPage(n) {
   if (state.view !== "paper") setView("paper");
   n = Math.max(1, Math.min(n, state.pdf?.numPages || n));

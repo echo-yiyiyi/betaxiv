@@ -76,6 +76,7 @@ Click a paper to open the reader.
 - In the PDF:
   - Links and references are clickable. After a jump, "↩ Back" returns you to where you were.
   - Page arrows, zoom and fit-to-width are in the toolbar.
+  - Zoom with **⌘ + scroll** (Ctrl + scroll on Windows/Linux) or a trackpad pinch. It zooms around the cursor, from 50% to 400%; click the percentage to go back to fit-width.
 - **Select text** to get a popover:
   - *Ask* about the passage.
   - *Explain*, *Translate*, *Comment* or *Copy* it.
