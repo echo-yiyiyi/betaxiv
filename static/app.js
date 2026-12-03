@@ -818,7 +818,7 @@ async function webJump(q) {
 }
 function drawWebHighlights() {
   const p = state.paper; if (!p || !$("#webview")) return;
-  webPost({ type: "marks", items: p.annotations.map((a) => ({ id: a.id, color: a.color || "yellow", text: a.text })) });
+  webPost({ type: "marks", items: p.annotations.map((a) => ({ id: a.id, color: a.color || "yellow", text: a.text, note: a.note || "" })) });
 }
 const clearSelections = () => { window.getSelection().removeAllRanges(); webPost({ type: "clearsel" }); };
 window.addEventListener("message", async (e) => {
@@ -827,10 +827,11 @@ window.addEventListener("message", async (e) => {
   const fr = wv.getBoundingClientRect();
   if (m.type === "ready") { state.webReadyR?.(); drawWebHighlights(); }
   else if (m.type === "found") { webFinds[m.id]?.(m.ok); delete webFinds[m.id]; }
-  else if (m.type === "down") { hideSel(); hideHlPop(); closeOrganizer(); }
+  else if (m.type === "down") { hideSel(); hideHlPop(); closeOrganizer(); closeNoteEditor(true); }
   else if (m.type === "scroll") hideHlPop();
   else if (m.type === "selmove") followSel(m.rect ? { left: fr.left + m.rect.left, top: fr.top + m.rect.top, right: fr.left + m.rect.right, bottom: fr.top + m.rect.bottom, width: m.rect.width, height: m.rect.bottom - m.rect.top } : null, fr);
   else if (m.type === "nosel") hideSel();
+  else if (m.type === "noteclick") { const a = p.annotations.find((x) => x.id === m.id); if (a) editAnnotationNote(a, { left: fr.left + m.rect.left, top: fr.top + m.rect.top, right: fr.left + m.rect.right, bottom: fr.top + m.rect.top, width: m.rect.width }); }
   else if (m.type === "hlclick") { const a = p.annotations.find((x) => x.id === m.id); if (a) showHlPop(a, { clientX: m.x + fr.left, clientY: m.y + fr.top }); }
   else if (m.type === "sel") {
     const text = String(m.text || "").replace(/\s+/g, " ").slice(0, 1500); if (!text) return;
@@ -1067,14 +1068,27 @@ function spansFor(pageEl, q) {
 /* ---------------- highlights (rects stored as fractions of page size, so they survive zoom) */
 function drawHighlights(pageEl) {
   const p = state.paper; if (!p || !pageEl) return;
-  $$(".hl", pageEl).forEach((h) => h.remove());
+  $$(".hl, .hl-note", pageEl).forEach((h) => h.remove());
   const n = +pageEl.dataset.n;
-  p.annotations.filter((a) => a.page === n).forEach((a) => a.rects.forEach(([x, y, w, h]) => {
-    const d = document.createElement("div");
-    d.className = `hl ${a.color}`; d.dataset.aid = a.id;
-    Object.assign(d.style, { left: x * 100 + "%", top: y * 100 + "%", width: w * 100 + "%", height: h * 100 + "%" });
-    pageEl.appendChild(d);
-  }));
+  p.annotations.filter((a) => a.page === n).forEach((a) => {
+    a.rects.forEach(([x, y, w, h]) => {
+      const d = document.createElement("div");
+      d.className = `hl ${a.color}`; d.dataset.aid = a.id;
+      Object.assign(d.style, { left: x * 100 + "%", top: y * 100 + "%", width: w * 100 + "%", height: h * 100 + "%" });
+      pageEl.appendChild(d);
+    });
+    if (!a.note?.trim() || !a.rects.length) return;
+    // the note, right under the last line of its highlight
+    const last = a.rects.reduce((m, r) => (r[1] + r[3] > m[1] + m[3] ? r : m));
+    const c = document.createElement("div");
+    c.className = "hl-note"; c.dataset.aid = a.id; c.title = "Click to edit the note";
+    c.style.setProperty("--c", HL_COLORS[a.color] || HL_COLORS.yellow);
+    Object.assign(c.style, { left: Math.min(a.rects[0][0], 0.6) * 100 + "%", top: (last[1] + last[3]) * 100 + "%" });
+    c.textContent = a.note;
+    c.onmousedown = (e) => e.stopPropagation();
+    c.onclick = (e) => { e.stopPropagation(); editAnnotationNote(a, c.getBoundingClientRect()); };
+    pageEl.appendChild(c);
+  });
 }
 function selectionRects(pageEl) {
   const sel = window.getSelection(); if (!sel.rangeCount) return [];
@@ -1140,13 +1154,56 @@ function placeSelPop(r) {
   selPop.style.left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 8)) + "px";
   selPop.style.top = (r.bottom + h + 12 < window.innerHeight ? r.bottom + 8 : Math.max(64, r.top - h - 8)) + "px";
 }
-function showSelPop(r) { $("#sp-in").value = ""; selPop.classList.remove("hidden"); placeSelPop(r); }
+function showSelPop(r) { $("#sp-in").value = ""; selPop.classList.remove("hidden"); placeSelPop(r); state.selRect = r; }
 // While you type a question the popover stays put; otherwise it follows the selection as the view scrolls,
 // and closes once the selection has left the view.
 function followSel(r, view) {
   if (selPop.classList.contains("hidden") || document.activeElement === $("#sp-in")) return;
   if (!r || (!r.width && !r.height) || r.bottom < view.top || r.top > view.bottom) return hideSel();
-  placeSelPop(r);
+  placeSelPop(r); state.selRect = r;
+}
+
+/* ---------------- Inline note editor: opens right under the passage (not in the side panel).
+   ⌘/Ctrl+Enter or Save saves, Esc or Cancel discards, clicking elsewhere saves what you typed. */
+let noteEd = null;
+function closeNoteEditor(save) {
+  const ed = noteEd; if (!ed) return;
+  noteEd = null; ed.el.remove();
+  document.removeEventListener("mousedown", ed.outside, true);
+  const text = ed.ta.value.trim();
+  if (save && (text !== ed.initial || ed.saveEmpty)) ed.onSave(text);
+}
+function openNoteEditor({ rect, quote, initial = "", color = "yellow", saveEmpty = false, onSave }) {
+  closeNoteEditor(true);
+  const el = document.createElement("div");
+  el.className = "note-ed"; el.style.setProperty("--c", HL_COLORS[color] || HL_COLORS.yellow);
+  el.innerHTML = `<div class="ne-q"></div><textarea rows="3" placeholder="Write a note…"></textarea>
+    <div class="ne-ft"><span class="ne-hint">⌘↵ save · Esc cancel</span><span><button data-cancel>Cancel</button><button data-save>Save</button></span></div>`;
+  $(".ne-q", el).textContent = "“" + (quote.length > 140 ? quote.slice(0, 140) + "…" : quote) + "”";
+  const ta = $("textarea", el); ta.value = initial;
+  document.body.appendChild(el);
+  const w = el.offsetWidth, h = el.offsetHeight;
+  el.style.left = Math.max(8, Math.min(rect.left, innerWidth - w - 8)) + "px";
+  el.style.top = (rect.bottom + h + 14 < innerHeight ? rect.bottom + 6 : Math.max(64, rect.top - h - 6)) + "px";
+  const ed = noteEd = { el, ta, initial: initial.trim(), saveEmpty, onSave,
+    outside: (e) => { if (!el.contains(e.target)) closeNoteEditor(true); } };
+  setTimeout(() => document.addEventListener("mousedown", ed.outside, true), 0);
+  $("[data-save]", el).onclick = () => closeNoteEditor(true);
+  $("[data-cancel]", el).onclick = () => closeNoteEditor(false);
+  ta.onkeydown = (e) => {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); closeNoteEditor(true); }
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeNoteEditor(false); }
+  };
+  ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+}
+async function saveAnnotationNote(a, text) {
+  const p = state.paper; a.note = text;
+  await api.post(`/api/paper/${p.id}/annotations`, { action: "update", id: a.id, note: text });
+  drawHighlights($(`.page[data-n="${a.page}"]`)); updateBadges(); if (state.tab === "notes") tabNotes();
+  toast(text ? "Note saved" : "Note removed");
+}
+function editAnnotationNote(a, rect) {
+  openNoteEditor({ rect, quote: a.text, initial: a.note || "", color: a.color, onSave: (t) => saveAnnotationNote(a, t) });
 }
 // Click a highlight in the PDF to recolor it, edit its note or delete it.
 // Highlights don't take pointer events (text under them stays selectable), so hit-test the click instead.
@@ -1176,8 +1233,7 @@ function showHlPop(a, e) {
       p.annotations = await api.post(`/api/paper/${p.id}/annotations`, { action: "delete", id: a.id });
       redraw(); toast("Highlight deleted");
     } else if (b?.dataset.hl === "note") {
-      hideHlPop(); showPanel("notes");
-      setTimeout(() => { const t = $(`.note[data-aid="${a.id}"] textarea`); if (t) { t.scrollIntoView({ block: "center" }); t.focus(); } }, 50);
+      hideHlPop(); editAnnotationNote(a, { left: e.clientX - 20, right: e.clientX, top: e.clientY - 4, bottom: e.clientY + 4, width: 20 });
     } else if (b?.dataset.hl === "ask") {
       hideHlPop(); state.quote = { text: a.text, page: a.page }; showPanel("chat"); $("#chat-in")?.focus();
     }
@@ -1205,14 +1261,10 @@ document.addEventListener("scroll", (e) => {
   if (e.target.id !== "pdf" || !state.selRange) return;
   followSel(state.selRange.getBoundingClientRect(), e.target.getBoundingClientRect());
 }, true);
-// Note: highlight the passage, then open the Notes panel with the cursor in that note, under the quote
-async function noteFromSelection(s) {
-  const a = await addHighlight(s, "yellow", "");
-  showPanel("notes");
-  const el = $(`.note[data-aid="${a.id}"]`); if (!el) return;
-  el.scrollIntoView({ block: "center" });
-  el.classList.add("fresh"); setTimeout(() => el.classList.remove("fresh"), 1600);
-  $("textarea", el).focus();
+// Note: a note box opens right under the passage; saving highlights it with the note attached
+function noteFromSelection(s, rect) {
+  openNoteEditor({ rect, quote: s.text, saveEmpty: false,
+    onSave: (t) => addHighlight(s, "yellow", t).then(() => toast("Note saved")) });
 }
 function selSubmit() {
   const s = state.sel; if (!s) return;
@@ -1227,7 +1279,7 @@ selPop.onclick = (e) => {
   const btn = e.target.closest("[data-act]"); if (!btn || !state.sel) return;
   const act = btn.dataset.act, s = state.sel;
   hideSel(); clearSelections();
-  if (act === "note") return noteFromSelection(s);
+  if (act === "note") return noteFromSelection(s, state.selRect || btn.getBoundingClientRect());
   if (act === "copy") { navigator.clipboard.writeText(s.text); return toast("Copied"); }
   if (act === "hl") { addHighlight(s, btn.dataset.color); return; }
   state.quote = s;

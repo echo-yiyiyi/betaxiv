@@ -486,3 +486,17 @@ kbd { font: 11px Inter; border: 1px solid var(--border); border-radius: 4px; pad
 /* a note just created from a selection */
 .note.fresh { animation: note-fresh 1.6s ease; }
 @keyframes note-fresh { 0%, 40% { box-shadow: 0 0 0 2px var(--accent); } 100% { box-shadow: 0 0 0 0 transparent; } }
+
+/* note editor, right under the passage */
+.note-ed { position: fixed; z-index: 75; width: 340px; max-width: calc(100vw - 16px); background: var(--bg); border: 1px solid var(--border); border-left: 3px solid var(--c); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.18); padding: 10px 12px; display: grid; gap: 8px; }
+.note-ed .ne-q { font-size: 12px; color: var(--text-3); font-style: italic; line-height: 1.4; }
+.note-ed textarea { width: 100%; min-height: 64px; resize: vertical; border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; font: 13px/1.5 inherit; font-family: inherit; background: var(--bg-soft); color: var(--text); outline: none; }
+.note-ed textarea:focus { border-color: var(--accent); background: var(--bg); }
+.note-ed .ne-ft { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.note-ed .ne-hint { font-size: 11px; color: var(--text-3); }
+.note-ed button { border: 0; border-radius: 7px; padding: 5px 11px; font-size: 12.5px; font-weight: 600; background: none; color: var(--text-2); }
+.note-ed button:hover { background: var(--bg-hover); }
+.note-ed button[data-save] { background: var(--brand-cool); color: #fff; }
+/* a note shown under its highlight in the PDF */
+.hl-note { position: absolute; z-index: 4; margin-top: 3px; max-width: 58%; padding: 5px 8px; background: #fffdf4; color: #3f3f46; font: 11.5px/1.45 Inter, system-ui, sans-serif; border: 1px solid #e7e2cf; border-left: 3px solid var(--c); border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.1); white-space: pre-wrap; cursor: pointer; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.hl-note:hover { -webkit-line-clamp: unset; box-shadow: 0 4px 14px rgba(0,0,0,.16); z-index: 5; }

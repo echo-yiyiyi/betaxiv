@@ -19,7 +19,7 @@
   const buildIndex = () => {
     if (index && Date.now() - indexAt < 1500) return index;  // pages may change as scripts run
     const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
-      acceptNode: (n) => n.parentElement?.closest("style,script,noscript,template") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+      acceptNode: (n) => n.parentElement?.closest("style,script,noscript,template,.bx-note") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
     });
     let s = ""; const map = [];
     while (w.nextNode()) {
@@ -46,13 +46,39 @@
   (document.head || document.documentElement).appendChild(style);
 
   let marks = [], wanted = [];
+  const NOTE_C = { yellow: "#f7d64a", green: "#7ed99b", blue: "#7cb8f5", pink: "#f59ac0" };
+  // a note with text: a small card right under the end of its highlight, in page coordinates
+  const drawNote = (it, r) => {
+    const rs = [...r.getClientRects()].filter((x) => x.width > 1); if (!rs.length) return;
+    const last = rs.reduce((m, x) => (x.bottom > m.bottom ? x : m)), first = rs[0];
+    const d = document.createElement("div");
+    d.className = "bx-note"; d.textContent = it.note; d.title = "Click to edit the note";
+    d.style.cssText = `position:absolute;z-index:2147483000;left:${first.left + scrollX}px;top:${last.bottom + scrollY + 4}px;max-width:min(420px,90vw);` +
+      `box-sizing:border-box;padding:6px 9px;background:#fffdf4;color:#3f3f46;font:12.5px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;` +
+      `border:1px solid #e7e2cf;border-left:3px solid ${NOTE_C[it.color] || NOTE_C.yellow};border-radius:7px;box-shadow:0 2px 8px rgba(0,0,0,.1);` +
+      `white-space:pre-wrap;cursor:pointer;text-align:left;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;`;
+    d.addEventListener("mousedown", (e) => e.stopPropagation(), true);
+    d.addEventListener("mouseup", (e) => e.stopPropagation(), true);
+    d.addEventListener("click", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const b = d.getBoundingClientRect();
+      send({ type: "noteclick", id: it.id, rect: { left: b.left, top: b.top, right: b.right, bottom: b.bottom, width: b.width } });
+    });
+    document.body.appendChild(d);
+  };
   const drawMarks = () => {
     if (!window.CSS?.highlights || !document.body) return;
     index = null; marks = [];
+    document.querySelectorAll(".bx-note").forEach((n) => n.remove());
     const by = {};
-    for (const it of wanted) { const r = rangeFor(it.text); if (r) { marks.push([it.id, r]); (by[it.color] ||= []).push(r); } }
+    for (const it of wanted) {
+      const r = rangeFor(it.text); if (!r) continue;
+      marks.push([it.id, r]); (by[it.color] ||= []).push(r);
+      if (it.note && it.note.trim()) drawNote(it, r);
+    }
     for (const c of ["yellow", "green", "blue", "pink"]) CSS.highlights.set("bx-" + c, new Highlight(...(by[c] || [])));
   };
+  let resizeT; addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(drawMarks, 200); });
 
   let hitTimer;
   window.addEventListener("message", (e) => {
