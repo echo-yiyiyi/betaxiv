@@ -452,3 +452,7 @@ kbd { font: 11px Inter; border: 1px solid var(--border); border-radius: 4px; pad
 .hl-pop > button { border: 0; background: none; color: #e4e4e7; font-size: 12.5px; padding: 5px 8px; border-radius: 6px; white-space: nowrap; }
 .hl-pop > button:hover { background: #3a3a40; color: #fff; }
 .hl-pop > button[data-hl="del"]:hover { color: #fca5a5; }
+
+/* long display equations scroll inside themselves instead of widening the page */
+.blog .katex-display, .msg .katex-display { overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+.blog .katex-mathml, .msg .katex-mathml { position: absolute; clip: rect(1px,1px,1px,1px); width: 1px; overflow: hidden; }
