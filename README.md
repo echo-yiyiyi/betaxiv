@@ -37,7 +37,13 @@ If chat answers fail with an auth error, run `claude auth login` once and try ag
 ./betaxiv.sh open      # start if needed, then open the browser
 ```
 
-On macOS you can also double-click **Start betaXiv.command** in Finder (it starts the server and opens the browser) and **Stop betaXiv.command** to stop it. Closing the Terminal window it opens does not stop the server. After a reboot, double-click Start again, or add it to *System Settings → General → Login Items* to start betaXiv every time you log in.
+**Desktop app (macOS).** Run `./betaxiv.sh app` once. It builds **betaXiv.app** in `~/Applications`, puts a shortcut on your Desktop, and you can drag it to the Dock. The app is a switch:
+- If betaXiv is off, clicking the app starts it and opens betaXiv in its own window (Chrome app mode, or your default browser).
+- If it is on, clicking the app asks whether to **Open** it or **Stop betaXiv**.
+
+The app has this folder's path built in, so run `./betaxiv.sh app` again if you move the folder.
+
+Without building the app, you can also double-click **Start betaXiv.command** in Finder (it starts the server and opens the browser) and **Stop betaXiv.command** to stop it. Closing the Terminal window it opens does not stop the server. After a reboot, double-click Start again, or add it to *System Settings → General → Login Items* to start betaXiv every time you log in.
 
 ## Using it
 
@@ -249,6 +255,7 @@ Nothing is shown as verified on the model's word alone.
 server.py      HTTP server, arXiv sync, Claude Code bridge, import
 betaxiv.sh     Start / stop / restart the server in a tmux session
 *.command      Double-click Start / Stop launchers for macOS Finder
+app/           Source and icon for betaXiv.app (built by ./betaxiv.sh app)
 recommend.py   For You ranking and similar papers
 texsrc.py      Reads section structure from arXiv LaTeX sources
 webpage.py     Saves a web page as a PDF (and a static copy) via headless Chrome (DevTools protocol)

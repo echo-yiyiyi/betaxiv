@@ -7,6 +7,7 @@
 #   ./betaxiv.sh logs      show the server's recent output
 #   ./betaxiv.sh attach    watch it live (detach again with Ctrl-b d)
 #   ./betaxiv.sh open      start if needed, then open it in your browser
+#   ./betaxiv.sh app       (macOS) build betaXiv.app, a switch you click to start / open / stop it
 # Set BETAXIV_PORT to use another port (default 8787).
 set -euo pipefail
 
@@ -38,6 +39,34 @@ stop() {
   if running; then tmux kill-session -t "$SESSION"; echo "betaXiv stopped"; else echo "betaXiv is not running"; fi
 }
 
+# macOS: compile app/betaXiv.applescript into ~/Applications/betaXiv.app (paths are baked in,
+# so run it again if you move this folder) and put a shortcut on the Desktop.
+build_app() {
+  need osacompile "This works on macOS only."
+  local dest="$HOME/Applications/betaXiv.app" tmp
+  tmp="$(mktemp -d)"
+  sed -e "s|__BETAXIV_SH__|$DIR/betaxiv.sh|" -e "s|__BETAXIV_URL__|$URL|" "$DIR/app/betaXiv.applescript" > "$tmp/s.applescript"
+  mkdir -p "$HOME/Applications"
+  rm -rf "$dest"
+  osacompile -o "$dest" "$tmp/s.applescript"
+  # icon: app/icon.png (rendered from app/icon.svg) → .icns
+  if [ -f "$DIR/app/icon.png" ]; then
+    mkdir -p "$tmp/i.iconset"
+    for s in 16 32 128 256 512; do
+      sips -z $s $s "$DIR/app/icon.png" --out "$tmp/i.iconset/icon_${s}x${s}.png" >/dev/null
+      sips -z $((s*2)) $((s*2)) "$DIR/app/icon.png" --out "$tmp/i.iconset/icon_${s}x${s}@2x.png" >/dev/null
+    done
+    iconutil -c icns "$tmp/i.iconset" -o "$dest/Contents/Resources/applet.icns"
+    rm -f "$dest/Contents/Resources/Assets.car"  # holds the default icon, which newer macOS prefers
+    plutil -remove CFBundleIconName "$dest/Contents/Info.plist" 2>/dev/null || true
+  fi
+  codesign --force --sign - "$dest" >/dev/null 2>&1 || true  # re-sign after editing the bundle
+  touch "$dest"
+  rm -rf "$tmp"
+  osascript -e "tell application \"Finder\" to if not (exists file \"betaXiv\" of desktop) then make alias file to (POSIX file \"$dest\") at desktop with properties {name:\"betaXiv\"}" >/dev/null 2>&1 || true
+  echo "Built $dest (shortcut on your Desktop). Drag it to the Dock to keep it there."
+}
+
 case "${1:-status}" in
   start) start ;;
   stop) stop ;;
@@ -46,5 +75,6 @@ case "${1:-status}" in
   logs) running && tmux capture-pane -p -t "$SESSION" -S -200 || echo "betaXiv is not running" ;;
   attach) tmux attach -t "$SESSION" ;;
   open) start; open "$URL" 2>/dev/null || xdg-open "$URL" 2>/dev/null || echo "Open $URL" ;;
-  *) sed -n '2,10p' "$0"; exit 1 ;;
+  app) build_app ;;
+  *) sed -n '2,11p' "$0"; exit 1 ;;
 esac
