@@ -829,7 +829,15 @@ async function webJump(q) {
 }
 function drawWebHighlights() {
   const p = state.paper; if (!p || !$("#webview")) return;
-  webPost({ type: "marks", items: p.annotations.map((a) => ({ id: a.id, color: a.color || "yellow", text: a.text, note: a.note || "" })) });
+  webPost({ type: "marks", items: p.annotations.map((a) => ({ id: a.id, color: a.color || "yellow", text: a.text, note: a.note || "", open: state.openNote === a.id })) });
+}
+// show one note (the highlight you clicked) or none
+function setOpenNote(id) {
+  const p = state.paper; if (!p || state.openNote === (id || null)) return;
+  const pages = new Set([state.openNote, id].map((x) => p.annotations?.find((a) => a.id === x)?.page).filter(Boolean));
+  state.openNote = id || null;
+  pages.forEach((n) => drawHighlights($(`.page[data-n="${n}"]`)));
+  drawWebHighlights();
 }
 const clearSelections = () => { window.getSelection().removeAllRanges(); webPost({ type: "clearsel" }); };
 window.addEventListener("message", async (e) => {
@@ -841,9 +849,9 @@ window.addEventListener("message", async (e) => {
   else if (m.type === "down") { hideSel(); hideHlPop(); closeOrganizer(); closeNoteEditor(true); }
   else if (m.type === "scroll") hideHlPop();
   else if (m.type === "selmove") followSel(m.rect ? { left: fr.left + m.rect.left, top: fr.top + m.rect.top, right: fr.left + m.rect.right, bottom: fr.top + m.rect.bottom, width: m.rect.width, height: m.rect.bottom - m.rect.top } : null, fr);
-  else if (m.type === "nosel") hideSel();
+  else if (m.type === "nosel") { hideSel(); setOpenNote(null); }
   else if (m.type === "noteclick") { const a = p.annotations.find((x) => x.id === m.id); if (a) editAnnotationNote(a, { left: fr.left + m.rect.left, top: fr.top + m.rect.top, right: fr.left + m.rect.right, bottom: fr.top + m.rect.top, width: m.rect.width }); }
-  else if (m.type === "hlclick") { const a = p.annotations.find((x) => x.id === m.id); if (a) showHlPop(a, { clientX: m.x + fr.left, clientY: m.y + fr.top }); }
+  else if (m.type === "hlclick") { const a = p.annotations.find((x) => x.id === m.id); if (a) { setOpenNote(a.id); showHlPop(a, { clientX: m.x + fr.left, clientY: m.y + fr.top }); } }
   else if (m.type === "sel") {
     const text = String(m.text || "").replace(/\s+/g, " ").slice(0, 1500); if (!text) return;
     const t = await getPageTexts(); const loc = t && locateQuote(t, text, 1);
@@ -1086,7 +1094,7 @@ function spansFor(pageEl, q) {
 /* ---------------- highlights (rects stored as fractions of page size, so they survive zoom) */
 function drawHighlights(pageEl) {
   const p = state.paper; if (!p || !pageEl) return;
-  $$(".hl, .hl-note", pageEl).forEach((h) => h.remove());
+  $$(".hl, .hl-note, .hl-pen", pageEl).forEach((h) => h.remove());
   const n = +pageEl.dataset.n;
   p.annotations.filter((a) => a.page === n).forEach((a) => {
     a.rects.forEach(([x, y, w, h]) => {
@@ -1096,8 +1104,19 @@ function drawHighlights(pageEl) {
       pageEl.appendChild(d);
     });
     if (!a.note?.trim() || !a.rects.length) return;
-    // the note, right under the last line of its highlight
     const last = a.rects.reduce((m, r) => (r[1] + r[3] > m[1] + m[3] ? r : m));
+    if (state.openNote !== a.id) {
+      // notes stay hidden until you click their highlight; a small pen marks that one is there
+      const k = document.createElement("div");
+      k.className = "hl-pen"; k.dataset.aid = a.id; k.textContent = "✎"; k.title = "Show the note";
+      k.style.setProperty("--c", HL_COLORS[a.color] || HL_COLORS.yellow);
+      Object.assign(k.style, { left: (last[0] + last[2]) * 100 + "%", top: last[1] * 100 + "%" });
+      k.onmousedown = (e) => e.stopPropagation();
+      k.onclick = (e) => { e.stopPropagation(); setOpenNote(a.id); };
+      pageEl.appendChild(k);
+      return;
+    }
+    // the open note, right under the last line of its highlight
     const c = document.createElement("div");
     c.className = "hl-note"; c.dataset.aid = a.id; c.title = "Click to edit the note";
     c.style.setProperty("--c", HL_COLORS[a.color] || HL_COLORS.yellow);
@@ -1215,9 +1234,9 @@ function openNoteEditor({ rect, quote, initial = "", color = "yellow", saveEmpty
   ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
 }
 async function saveAnnotationNote(a, text) {
-  const p = state.paper; a.note = text;
+  const p = state.paper; a.note = text; state.openNote = text ? a.id : null;
   await api.post(`/api/paper/${p.id}/annotations`, { action: "update", id: a.id, note: text });
-  drawHighlights($(`.page[data-n="${a.page}"]`)); updateBadges(); if (state.tab === "notes") tabNotes();
+  drawHighlights($(`.page[data-n="${a.page}"]`)); drawWebHighlights(); updateBadges(); if (state.tab === "notes") tabNotes();
   toast(text ? "Note saved" : "Note removed");
 }
 function editAnnotationNote(a, rect) {
@@ -1263,7 +1282,8 @@ document.addEventListener("mouseup", (e) => {
   if (e.target.closest?.("#sel-pop")) return;
   setTimeout(() => {
     const sel = window.getSelection(); const text = sel.toString().trim();
-    if (!text && !e.target.closest?.("#hl-pop")) { const hit = hlAt(e); if (hit) return showHlPop(hit, e); hideHlPop(); }
+    if (e.target.closest?.(".hl-note, .hl-pen, .note-ed")) return;
+    if (!text && !e.target.closest?.("#hl-pop")) { const hit = hlAt(e); setOpenNote(hit?.id); if (hit) return showHlPop(hit, e); hideHlPop(); }
     const elOf = (n) => (n?.nodeType === 1 ? n : n?.parentElement);
     const ends = [elOf(sel.anchorNode), elOf(sel.focusNode)];
     const inText = (el) => el?.closest(".textLayer") || (el?.classList?.contains("page") && el);

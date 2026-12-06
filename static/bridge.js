@@ -66,6 +66,20 @@
     });
     document.body.appendChild(d);
   };
+  // a hidden note: a small pen at the end of its highlight; click it (or the highlight) to show the note
+  const drawPen = (it, r) => {
+    const rs = [...r.getClientRects()].filter((x) => x.width > 1); if (!rs.length) return;
+    const last = rs.reduce((m, x) => (x.bottom > m.bottom ? x : m));
+    const d = document.createElement("div");
+    d.className = "bx-note"; d.textContent = "✎"; d.title = "Show the note";
+    d.style.cssText = `position:absolute;z-index:2147483000;left:${last.right + scrollX + 2}px;top:${last.top + scrollY - 4}px;width:16px;height:16px;` +
+      `box-sizing:border-box;display:grid;place-items:center;border-radius:50%;background:#fff;color:#3f3f46;font:10px/1 sans-serif;` +
+      `border:1.5px solid ${NOTE_C[it.color] || NOTE_C.yellow};box-shadow:0 1px 3px rgba(0,0,0,.2);cursor:pointer;`;
+    d.addEventListener("mousedown", (e) => e.stopPropagation(), true);
+    d.addEventListener("mouseup", (e) => e.stopPropagation(), true);
+    d.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); send({ type: "hlclick", id: it.id, x: e.clientX, y: e.clientY }); });
+    document.body.appendChild(d);
+  };
   const drawMarks = () => {
     if (!window.CSS?.highlights || !document.body) return;
     index = null; marks = [];
@@ -74,7 +88,7 @@
     for (const it of wanted) {
       const r = rangeFor(it.text); if (!r) continue;
       marks.push([it.id, r]); (by[it.color] ||= []).push(r);
-      if (it.note && it.note.trim()) drawNote(it, r);
+      if (it.note && it.note.trim()) (it.open ? drawNote : drawPen)(it, r);
     }
     for (const c of ["yellow", "green", "blue", "pink"]) CSS.highlights.set("bx-" + c, new Highlight(...(by[c] || [])));
   };
