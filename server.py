@@ -73,7 +73,7 @@ def probe_model(mode):
     except OSError as e:
         sys.stderr.write("model probe failed: %s\n" % e)
 ATOM = "{http://www.w3.org/2005/Atom}"
-TRANSLATE_MODEL = os.environ.get("BETAXIV_TRANSLATE_MODEL", "haiku")  # a small, fast model is plenty
+TRANSLATE_MODEL = os.environ.get("BETAXIV_TRANSLATE_MODEL", "sonnet")  # Haiku is faster but often misses the sense in context
 
 
 def translate(text, lang="Chinese", context=""):
@@ -82,16 +82,29 @@ def translate(text, lang="Chinese", context=""):
     lang = re.sub(r"[^\w \-()]", "", lang)[:40] or "Chinese"
     context = re.sub(r"\s+", " ", context).strip()[:600]
     short = len(text.split()) <= 4
-    prompt = (
-        f"Translate into {lang}. Reply with the translation only: no quotes, no pinyin or romanization, no explanation, "
-        "no notes, and do not repeat the original.\n"
-        + ("This is a word or short phrase: give only its meaning as used in the context below, in a few words "
-           "(e.g. 2 to 6 characters for Chinese). If it has two clearly different senses there, give both separated by '; '.\n"
-           if short else "Translate the whole passage faithfully and concisely.\n")
-        + (f"\nContext (do not translate this): {context}\n" if context and short else "")
-        + f"\nText: {text}"
-    )
+    if short and context:
+        # mark the selection inside its sentence, so the model translates this use of the word, not the dictionary entry
+        k = context.find(text)
+        ctx = context[:k] + "<<" + text + ">>" + context[k + len(text):] if k >= 0 else context
+        prompt = (
+            f"Here is a passage from a book or paper. The reader selected the words between << >>.\n\n{ctx}\n\n"
+            f"Give the {lang} translation of \"{text}\" exactly as it is used in this sentence: one rendering that fits "
+            "this context (not a list of dictionary senses), as short as possible (for Chinese usually 2 to 6 characters). "
+            "Reply with that translation only: no quotes, no pinyin, no explanation, no original word."
+        )
+    elif short:
+        prompt = (f"Give the {lang} translation of \"{text}\", as short as possible (for Chinese usually 2 to 6 characters). "
+                  "Reply with that translation only: no quotes, no pinyin, no explanation, no original word.")
+    else:
+        prompt = (
+            (f"Context, for reference only (do not translate it): {context}\n\n" if context else "")
+            + f"Translate the following text into {lang}, faithfully and concisely, using the context to choose the right "
+            "meaning of each word. Reply with the translation only: no quotes, no explanation, no original text.\n\n"
+            + f"Text: {text}"
+        )
     cmd = [CLAUDE_BIN, "-p", "--output-format", "text", "--model", TRANSLATE_MODEL,
+           "--system-prompt", "You are a translator for a reader. You reply with the translation only, on one line: "
+           "never a preamble, label, explanation, quotes or the original text.",
            "--disallowedTools", "Bash", "Edit", "Write", "Read", "Glob", "Grep", "WebFetch", "WebSearch", "NotebookEdit", "Task",
            "--", prompt]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=90, cwd=DATA, stdin=subprocess.DEVNULL)
