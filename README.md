@@ -106,6 +106,7 @@ Click a paper to open the reader.
   - Links and references are clickable. After a jump, "↩ Back" returns you to where you were.
   - Page arrows, zoom and fit-to-width are in the toolbar.
   - Zoom with **⌘ + scroll** (Ctrl + scroll on Windows/Linux) or a trackpad pinch. It zooms around the cursor, from 50% to 400%; click the percentage to go back to fit-width.
+  - The **two-page** button in the toolbar shows pages side by side, like an open book; ‹ › then step a whole spread. Your choice is remembered.
 - **Select text** to get a popover:
   - *Ask* about the passage.
   - *Explain*, *Translate*, *Comment* or *Copy* it.

@@ -505,3 +505,7 @@ kbd { font: 11px Inter; border: 1px solid var(--border); border-radius: 4px; pad
 .drop { position: fixed; inset: 0; z-index: 200; background: rgba(22, 112, 166, .10); backdrop-filter: blur(2px); display: grid; place-items: center; pointer-events: none; }
 .drop > div { border: 2px dashed var(--accent); border-radius: 18px; padding: 36px 48px; background: var(--bg, #fff); color: var(--accent); font-weight: 600; font-size: 17px; box-shadow: 0 12px 40px rgba(0,0,0,.12); }
 .drop.hidden { display: none; }
+
+/* two pages side by side */
+.pdf-scroll.spread { display: grid; grid-template-columns: repeat(2, max-content); justify-content: safe center; column-gap: 12px; align-content: start; }
+.pdf-scroll.spread .page { margin: 0 0 16px; }

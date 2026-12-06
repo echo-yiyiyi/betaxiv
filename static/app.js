@@ -662,6 +662,7 @@ async function pumpThumbs() {
 /* ================================================================ PAPER (reader) */
 const svg = (d, s = 18) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" aria-hidden="true"><path fill="currentColor" d="${d}"/></svg>`;
 const ICON = {
+  spread: `<svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M3 5h8v14H3V5Zm2 2v10h4V7H5Zm8-2h8v14h-8V5Zm2 2v10h4V7h-4Z"/></svg>`,
   copy: svg("M9 2h10a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-2v-2h2V4H9v1H7V4a2 2 0 0 1 2-2ZM5 6h10a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Zm0 2v12h10V8H5Z"),
   check: svg("M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2Z"),
   chat: svg("M5 3h14a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-6.6L7 22v-4H5a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3Zm0 2a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h4v2.1L11.8 16H19a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H5Zm3 4h8v2H8V9Zm0 3h5v2H8v-2Z"),
@@ -706,6 +707,7 @@ async function renderPaper(id) {
         <div class="tb-spacer"></div>
         <div class="pager"><button class="tb" id="prev" title="Previous page">‹</button><input id="pgin" value="1" inputmode="numeric" aria-label="Page"><span id="pgn">/ –</span><button class="tb" id="next" title="Next page">›</button></div>
         <div class="zoomer"><button class="tb" id="zout" title="Zoom out (or ⌘ + scroll)">−</button><button class="tb" id="zreset" title="Fit width"><span id="zl">Fit</span></button><button class="tb" id="zin" title="Zoom in (or ⌘ + scroll)">+</button></div>
+        <button class="tb ${lsGet("spread") === "1" ? "on" : ""}" id="spread" title="Two pages side by side">${ICON.spread}</button>
         <a class="tb" id="dl" href="${pdfUrl(p)}" download="${p.id}.pdf" title="Download PDF">${ICON.dl}</a>
         <button class="tb" id="print" title="Print">${ICON.print}</button>
         <button class="tb" id="skim-btn" title="Skim: mark goal, method and result sentences">${ICON.skim}</button>
@@ -737,10 +739,17 @@ async function renderPaper(id) {
   $("#zin").onclick = () => zoom(0.15); $("#zout").onclick = () => zoom(-0.15);
   $("#pdf").addEventListener("wheel", wheelZoom, { passive: false });
   $("#zreset").onclick = () => { state.fit = true; layoutPages(); };
+  $("#spread").onclick = () => {
+    const on = lsGet("spread") !== "1"; lsSet("spread", on ? 1 : 0);
+    $("#spread").classList.toggle("on", on);
+    const n = curPage(); state.fit = true; layoutPages().then(() => jumpPage(n));
+  };
   // while a smooth scroll is still running, step from where it is heading, not from where it is
   const navBase = () => (state.nav && Date.now() - state.nav.t < 700 ? state.nav.n : curPage());
-  $("#prev").onclick = () => scrollToPage(navBase() - 1);
-  $("#next").onclick = () => scrollToPage(navBase() + 1);
+  // two-page view steps a whole row
+  const step = () => ($("#pdf")?.classList.contains("spread") ? 2 : 1);
+  $("#prev").onclick = () => scrollToPage(navBase() - step());
+  $("#next").onclick = () => scrollToPage(navBase() + step());
   $("#pgin").onkeydown = (e) => { if (e.key === "Enter") { scrollToPage(+e.target.value || 1); e.target.blur(); } };
   $("#print").onclick = () => printPDF(p.id);
   $("#skim-btn").onclick = () => { setSkim(!state.skimOn); if (state.skimOn) showPanel("skim"); };
@@ -899,8 +908,9 @@ async function loadPDF(id) {
 }
 function curPage() {
   const box = $("#pdf"); if (!box) return 1;
-  const mid = box.scrollTop + box.clientHeight / 3; let cur = 1;
-  $$(".page", box).forEach((pg, i) => { if (pg.offsetTop <= mid) cur = i + 1; });
+  const mid = box.scrollTop + box.clientHeight / 3; let cur = 1, top = -1;
+  // in two-page view both pages of a row share a top: report the left one
+  $$(".page", box).forEach((pg, i) => { if (pg.offsetTop <= mid && pg.offsetTop > top) { cur = i + 1; top = pg.offsetTop; } });
   return cur;
 }
 
@@ -909,7 +919,9 @@ async function layoutPages() {
   const keepRatio = box.scrollHeight ? box.scrollTop / box.scrollHeight : 0;
   const first = await pdf.getPage(1);
   const unit = first.getViewport({ scale: 1 });
-  if (state.fit) state.scale = Math.max(0.5, Math.min(3, ((box.clientWidth || 700) - 36) / unit.width));
+  const two = lsGet("spread") === "1" && pdf.numPages > 1;
+  box.classList.toggle("spread", two);
+  if (state.fit) state.scale = Math.max(0.3, Math.min(3, two ? ((box.clientWidth || 700) - 48) / (2 * unit.width) : ((box.clientWidth || 700) - 36) / unit.width));
   const base = first.getViewport({ scale: state.scale });
   box.innerHTML = "";
   for (let i = 1; i <= pdf.numPages; i++) {
@@ -1008,7 +1020,7 @@ function zoomTo(scale, ax, ay) {
   let anchor = null;
   for (const el of $$(".page", box)) {
     const pr = el.getBoundingClientRect();
-    if (pr.bottom >= br.top + ay) { anchor = { el, fx: (br.left + ax - pr.left) / pr.width, fy: (br.top + ay - pr.top) / pr.height }; break; }
+    if (pr.bottom >= br.top + ay && (pr.right >= br.left + ax || !box.classList.contains("spread"))) { anchor = { el, fx: (br.left + ax - pr.left) / pr.width, fy: (br.top + ay - pr.top) / pr.height }; break; }
   }
   state.fit = false; state.scale = scale;
   state.pageIO?.disconnect();
@@ -1038,12 +1050,16 @@ function wheelZoom(e) {
   const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * box.clientHeight : e.deltaY;
   zoomTo(state.scale * Math.exp(-Math.max(-25, Math.min(25, dy)) * 0.01), e.clientX - br.left, e.clientY - br.top);
 }
+// jump without animation (after the layout changes)
+// a page's top inside the scroll box (offsetTop counts from the pane, toolbar included)
+function pageTop(pg) { const box = $("#pdf"); return pg.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop; }
+function jumpPage(n) { const pg = $(`.page[data-n="${n}"]`); if (pg) $("#pdf").scrollTop = pageTop(pg) - 12; }
 function scrollToPage(n) {
   if (state.view !== "paper") setView("paper");
   n = Math.max(1, Math.min(n, state.pdf?.numPages || n));
   state.nav = { n, t: Date.now() };
   const pi = $("#pgin"); if (pi) pi.value = n;
-  const pg = $(`.page[data-n="${n}"]`); if (pg) $("#pdf").scrollTo({ top: pg.offsetTop - 12, behavior: "smooth" });
+  const pg = $(`.page[data-n="${n}"]`); if (pg) $("#pdf").scrollTo({ top: pageTop(pg) - 12, behavior: "smooth" });
 }
 
 function drawCommentMarks() {
