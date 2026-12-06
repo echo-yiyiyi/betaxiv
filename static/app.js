@@ -1301,7 +1301,7 @@ async function translateToNote(s) {
   const r = await api.post("/api/translate", { text: s.text, context: s.ctx || "", lang: lsGet("translateLang") || "Chinese" });
   if (r.error || !r.text) return toast("Translation failed: " + (r.error || "no answer"));
   if (state.paper !== p) return;
-  const a = await addHighlight(s, "blue", r.text);
+  const a = await addHighlight(s, "yellow", r.text);
   state.openNote = a?.id || null;
   drawHighlights($(`.page[data-n="${s.page}"]`)); drawWebHighlights();
   toast("Translation saved as a note");
