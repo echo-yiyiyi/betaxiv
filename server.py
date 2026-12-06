@@ -73,7 +73,7 @@ def probe_model(mode):
     except OSError as e:
         sys.stderr.write("model probe failed: %s\n" % e)
 ATOM = "{http://www.w3.org/2005/Atom}"
-TRANSLATE_MODEL = os.environ.get("BETAXIV_TRANSLATE_MODEL", "sonnet")  # Haiku is faster but often misses the sense in context
+TRANSLATE_MODEL = os.environ.get("BETAXIV_TRANSLATE_MODEL", "haiku")  # small and fast; the prompt gives it the sentence
 
 
 def translate(text, lang="Chinese", context=""):
@@ -82,16 +82,25 @@ def translate(text, lang="Chinese", context=""):
     lang = re.sub(r"[^\w \-()]", "", lang)[:40] or "Chinese"
     context = re.sub(r"\s+", " ", context).strip()[:600]
     short = len(text.split()) <= 4
+    think = False  # the model writes a paraphrase first, then the translation on the last line
     if short and context:
-        # mark the selection inside its sentence, so the model translates this use of the word, not the dictionary entry
+        # small models do best with just the sentence the word sits in, and the question asked about that sentence
         k = context.find(text)
-        ctx = context[:k] + "<<" + text + ">>" + context[k + len(text):] if k >= 0 else context
+        if k >= 0:
+            a = max(context.rfind(x, 0, k) for x in (". ", "? ", "! ", "; ", "\u201c"))
+            b = [context.find(x, k + len(text)) for x in (". ", "? ", "! ", "; ")]
+            b = min([x for x in b if x >= 0] or [len(context)])
+            sentence = context[a + 1 if a >= 0 else 0:b + 1].strip()
+        else:
+            sentence = context
         prompt = (
-            f"Here is a passage from a book or paper. The reader selected the words between << >>.\n\n{ctx}\n\n"
-            f"Give the {lang} translation of \"{text}\" exactly as it is used in this sentence: one rendering that fits "
-            "this context (not a list of dictionary senses), as short as possible (for Chinese usually 2 to 6 characters). "
-            "Reply with that translation only: no quotes, no pinyin, no explanation, no original word."
+            f"Sentence: {sentence}\n\n"
+            f"What does \"{text}\" mean in this sentence? Reply in exactly two lines.\n"
+            f"Line 1: a short English paraphrase of \"{text}\" as used here (a few words, e.g. 'run, function').\n"
+            f"Line 2: the {lang} word a good translator would use for that meaning, as short as possible "
+            "(for Chinese usually 2 to 6 characters), and nothing else."
         )
+        think = True
     elif short:
         prompt = (f"Give the {lang} translation of \"{text}\", as short as possible (for Chinese usually 2 to 6 characters). "
                   "Reply with that translation only: no quotes, no pinyin, no explanation, no original word.")
@@ -103,14 +112,17 @@ def translate(text, lang="Chinese", context=""):
             + f"Text: {text}"
         )
     cmd = [CLAUDE_BIN, "-p", "--output-format", "text", "--model", TRANSLATE_MODEL,
-           "--system-prompt", "You are a translator for a reader. You reply with the translation only, on one line: "
-           "never a preamble, label, explanation, quotes or the original text.",
+           "--system-prompt", "You are a translator for a reader. You reply in exactly the format asked, with no preamble, "
+           "labels, quotes or extra explanation.",
            "--disallowedTools", "Bash", "Edit", "Write", "Read", "Glob", "Grep", "WebFetch", "WebSearch", "NotebookEdit", "Task",
            "--", prompt]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=90, cwd=DATA, stdin=subprocess.DEVNULL)
     out = r.stdout.strip()
     if r.returncode != 0 or not out:
         raise RuntimeError((r.stderr or out or "translation failed").strip()[:300])
+    if think:
+        out = [l for l in out.splitlines() if l.strip()][-1]
+        out = re.sub(r"^\s*(line\s*2\s*[:：]|2[.:：)]\s*)", "", out, flags=re.I)
     out = out.strip().strip('"“”「」').strip()
     return out[:2000]
 ARXIV_NS = "{http://arxiv.org/schemas/atom}"

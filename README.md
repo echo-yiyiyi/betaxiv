@@ -106,11 +106,12 @@ Click a paper to open the reader.
   - Links and references are clickable. After a jump, "↩ Back" returns you to where you were.
   - Page arrows, zoom and fit-to-width are in the toolbar.
   - Zoom with **⌘ + scroll** (Ctrl + scroll on Windows/Linux) or a trackpad pinch. It zooms around the cursor, from 50% to 400%; click the percentage to go back to fit-width.
+  - Selecting to the end of a line is forgiving: drag anywhere past the last word and the selection ends right after its last letter, instead of jumping lines ahead.
   - The **two-page** button in the toolbar shows pages side by side, like an open book; ‹ › then step a whole spread. Your choice is remembered.
 - **Select text** to get a popover:
   - *Ask* about the passage.
   - *Explain*, *Comment* or *Copy* it.
-  - *Translate* saves just the translation as the note of a new yellow highlight, e.g. select *columnist* and the note reads 专栏作家. A single word is translated in its sense in the surrounding text. It uses Sonnet (set `BETAXIV_TRANSLATE_MODEL` to change it) and takes about 3 seconds. The target language is Chinese; set `localStorage.translateLang` in the browser console to change it.
+  - *Translate* saves just the translation as the note of a new yellow highlight, e.g. select *columnist* and the note reads 专栏作家. A single word is translated in its sense in the surrounding text. The selected word is sent with its sentence and the model first paraphrases it in English, then translates that meaning. It uses Haiku (set `BETAXIV_TRANSLATE_MODEL` to change it) and takes about 3 seconds. The target language is Chinese; set `localStorage.translateLang` in the browser console to change it.
   - Save it as a highlight in one of four colors.
   - *✎ Note* opens a note box right under the passage (⌘↵ to save, Esc to cancel). Notes stay out of the way: a highlight with a note gets a dotted underline, and clicking the highlight shows the note as a card just above it, so the line you selected stays visible (click elsewhere to hide it again; click the card to edit it). This works in the PDF and in the Web view. All notes are also listed in the Notes panel.
 - **Click a highlight** to change its color, add a note, ask about it, or delete it.

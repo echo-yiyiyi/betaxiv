@@ -1070,6 +1070,40 @@ function scrollToPage(n) {
   const pg = $(`.page[data-n="${n}"]`); if (pg) $("#pdf").scrollTo({ top: pageTop(pg) - 12, behavior: "smooth" });
 }
 
+// Dragging past the end of a line lands on blank space, where the browser drops the last letter or jumps
+// several lines ahead. While you drag, if the pointer is in the blank space to the right of a line,
+// end the selection right after that line's last letter.
+{
+  let drag = null, fixing = false;
+  document.addEventListener("pointerdown", (e) => { drag = e.button === 0 && e.target.closest?.(".textLayer") ? { x: e.clientX, y: e.clientY } : null; });
+  document.addEventListener("pointermove", (e) => { if (drag && e.buttons & 1) { drag.x = e.clientX; drag.y = e.clientY; requestAnimationFrame(snapToLineEnd); } });
+  document.addEventListener("pointerup", (e) => { if (drag) { drag.x = e.clientX; drag.y = e.clientY; snapToLineEnd(); } drag = null; }, true);
+  document.addEventListener("selectionchange", () => { if (drag && !fixing) snapToLineEnd(); });
+  function lineEndAt(x, y) {
+    const page = document.elementsFromPoint(x, y).find((el) => el.classList?.contains("page"));
+    const tl = page?.querySelector(".textLayer"); if (!tl) return null;
+    let best = null, bestRight = -Infinity;
+    for (const sp of tl.querySelectorAll("span")) {
+      if (!sp.firstChild || sp.firstChild.nodeType !== Node.TEXT_NODE || !sp.textContent.trim()) continue;
+      const r = sp.getBoundingClientRect();
+      if (y < r.top || y > r.bottom) continue;
+      if (x >= r.left && x <= r.right) return null; // over text: the browser handles it
+      if (r.right < x && r.right > bestRight) { best = sp; bestRight = r.right; }
+    }
+    return best;
+  }
+  function snapToLineEnd() {
+    if (!drag) return;
+    const sel = getSelection(); if (!sel.rangeCount || sel.isCollapsed && !sel.anchorNode) return;
+    const sp = lineEndAt(drag.x, drag.y); if (!sp) return;
+    const node = sp.firstChild, len = node.textContent.replace(/\s+$/, "").length;
+    if (sel.focusNode === node && sel.focusOffset === len) return;
+    fixing = true;
+    try { sel.extend(node, len); } catch (_) {}
+    fixing = false;
+  }
+}
+
 function drawCommentMarks() {
   const p = state.paper; if (!p) return;
   $$(".cmark").forEach((m) => m.remove());
