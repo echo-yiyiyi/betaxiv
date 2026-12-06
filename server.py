@@ -10,6 +10,7 @@ Backend: Python stdlib only.
 
 Run:  python3 server.py  [--port 8787]
 """
+import hashlib
 import json
 import os
 import re
@@ -102,6 +103,41 @@ MAX_UPLOAD = 100 * 1024 * 1024
 
 def is_local(pid):
     return bool(re.fullmatch(LOCAL_RE, pid))
+
+
+def _person(a):
+    """'Surowiecki, James, 1967-' -> 'James Surowiecki'."""
+    parts = [x.strip() for x in a.split(",") if x.strip() and not re.fullmatch(r"[\d\s\-–.?]+", x.strip())]
+    return " ".join(reversed(parts[:2])) if len(parts) >= 2 else (parts[0] if parts else "")
+
+
+def pdf_meta(data, filename=""):
+    """Best-effort title / authors / year for an uploaded PDF: the file name first when it has the
+    'Title -- Author -- ...' shape many book files use, then the PDF's own metadata (via pdfinfo, if installed)."""
+    out = {}
+    stem = re.sub(r"\.pdf$", "", os.path.basename(filename), flags=re.I).strip()
+    info = {}
+    try:
+        r = subprocess.run(["pdfinfo", "-"], input=data, capture_output=True, timeout=20)
+        for line in r.stdout.decode("utf-8", "replace").splitlines():
+            k, _, v = line.partition(":")
+            info[k.strip()] = v.strip()
+    except Exception:
+        pass
+    if " -- " in stem:
+        bits = [b.strip() for b in stem.split(" -- ")]
+        out["title"] = re.sub(r"\s+_\s+", ": ", bits[0])
+        if len(bits) > 1:
+            out["authors"] = [_person(a) for a in re.split(r";|&| and ", bits[1]) if _person(a)]
+    t = info.get("Title", "")
+    if not out.get("title"):
+        out["title"] = t if t and not re.fullmatch(r"(untitled|microsoft word.*|.*\.(docx?|tex|pdf))", t, re.I) else stem.replace("_", " ")
+    if not out.get("authors") and info.get("Author"):
+        out["authors"] = [_person(a) for a in re.split(r";|&| and ", info["Author"]) if _person(a)]
+    y = re.search(r"\b(1[5-9]\d\d|20\d\d)\b", " -- ".join(stem.split(" -- ")[2:])) if " -- " in stem else None
+    if y:
+        out["date"] = y.group(1) + "-01-01T00:00:00Z"
+    return out
 
 
 def safe_id(pid):
@@ -873,9 +909,13 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Vary", "Origin")
         self.end_headers()
 
-    def upload_private(self):
-        """Raw PDF body + ?meta=<json>, sent by the bookmarklet from the user's own alphaXiv tab."""
-        o = self.cors_origin()
+    def upload_private(self, own=False):
+        """Raw PDF body + ?meta=<json>.
+        own=False: sent by the bookmarklet from the user's own alphaXiv tab (CORS allowlist).
+        own=True: a PDF from your computer, uploaded from the reader itself (same origin)."""
+        o = self.headers.get("Origin", "") if own else self.cors_origin()
+        if own and o not in READER_ORIGINS:
+            o = None
         def reply(obj, code=200):
             body = json.dumps(obj, ensure_ascii=False).encode()
             self.send_response(code)
@@ -896,7 +936,12 @@ class Handler(SimpleHTTPRequestHandler):
             return reply({"error": "not a PDF"}, 400)
         q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
         meta = json.loads((q.get("meta") or ["{}"])[0])
-        pid = safe_id("ax-" + str(meta.get("uuid", "")).lower())
+        if own:
+            # same file -> same id, so uploading it twice does not make a duplicate
+            pid = "ax-" + str(uuid.uuid5(uuid.NAMESPACE_OID, "pdf:" + hashlib.sha256(data).hexdigest()))
+            meta = {**pdf_meta(data, str(meta.get("filename", ""))), **{k: v for k, v in meta.items() if v and k != "filename"}}
+        else:
+            pid = safe_id("ax-" + str(meta.get("uuid", "")).lower())
         d = paper_dir(pid)
         with open(os.path.join(d, "paper.pdf.part"), "wb") as f:
             f.write(data)
@@ -912,7 +957,7 @@ class Handler(SimpleHTTPRequestHandler):
             p = {"id": pid, "version": "", "title": clean(meta.get("title")) or "Untitled upload",
                  "abstract": clean(meta.get("abstract"), 4000), "authors": [clean(a, 120) for a in (meta.get("authors") or [])][:60],
                  "published": date, "updated": date, "categories": [], "primary": "private",
-                 "comment": "Private upload imported from alphaXiv", "local": True}
+                 "comment": "Uploaded from your computer" if own else "Private upload imported from alphaXiv", "local": True}
             for k in KEEP_FIELDS:
                 if k in old:
                     p[k] = old[k]
@@ -939,9 +984,9 @@ class Handler(SimpleHTTPRequestHandler):
         if o and o not in READER_ORIGINS and path != "/api/upload-private":
             # another site (or a web page shown in the reader) tried to call the API from the browser
             return self.send_json({"error": "cross-origin request refused"}, 403)
-        if path == "/api/upload-private":
+        if path in ("/api/upload-private", "/api/upload-pdf"):
             try:
-                return self.upload_private()
+                return self.upload_private(own=path == "/api/upload-pdf")
             except Exception as e:
                 try:
                     self.send_json({"error": str(e)}, 500)

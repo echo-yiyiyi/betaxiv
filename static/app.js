@@ -485,6 +485,7 @@ async function renderHome() {
       <div class="sec">Folders</div>
       ${state.folders.map((f) => `<a href="javascript:void 0" data-folder="${esc(f)}" class="${state.folder === f ? "active" : ""}" title="Right-click to rename / delete">📁 ${esc(f)}<span class="muted" style="margin-left:auto">${cnt((p) => (p.folders || []).includes(f))}</span></a>`).join("")}
       <button class="add" id="new-folder">＋ New folder</button>
+      <button class="add" id="side-upload">⤒ Upload PDF</button>
       <button class="add" id="open-import">⤓ Import library</button>
       <div class="sec">Categories</div>
       ${catList.map(([c, n]) => `<a href="javascript:void 0" data-cat="${esc(c)}" class="${state.cat === c ? "active" : ""}">${esc(c)} <span class="muted" style="margin-left:auto">${n}</span></a>`).join("")}
@@ -551,6 +552,7 @@ async function renderHome() {
     inp.onblur = () => finish(!!inp.value.trim());
   };
   $("#open-import").onclick = openImport;
+  $("#side-upload").onclick = () => $("#upload-in").click();
   if ($("#ax-banner")) { $("#ax-open").onclick = openImport; $("#ax-banner .x").onclick = () => { lsSet("ax-banner-off", 1); $("#ax-banner").remove(); }; }
   const clr = $("[data-clear]"); if (clr) clr.onclick = () => { state.cat = null; renderHome(); };
   $("#rail-sync").onclick = openSync;
@@ -1661,6 +1663,37 @@ async function saveWebPage(url) {
   const r = await api.post("/api/add-web", { url });
   if (r.error) return toast(r.error);
   toast(`Saved “${r.title}”`); location.hash = "#/abs/" + r.id;
+}
+// A PDF from your computer (a book, a draft, a paywalled paper): it stays on this machine and opens like any paper
+async function uploadPDFs(files) {
+  const pdfs = [...files].filter((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
+  if (!pdfs.length) return toast("That is not a PDF");
+  let last = null;
+  for (const f of pdfs) {
+    toast(`Uploading “${f.name}” (${(f.size / 1048576).toFixed(1)} MB)…`, 60000);
+    try {
+      const r = await fetch("/api/upload-pdf?meta=" + encodeURIComponent(JSON.stringify({ filename: f.name })), { method: "POST", headers: { "Content-Type": "application/pdf" }, body: f }).then((x) => x.json());
+      if (r.error) { toast(`${f.name}: ${r.error}`); continue; }
+      last = r.id;
+    } catch (e) { toast(`${f.name}: upload failed`); }
+  }
+  if (!last) return;
+  toast(pdfs.length > 1 ? `Added ${pdfs.length} PDFs to your library` : "Added to your library");
+  if (location.hash === "#/abs/" + last) route(); else location.hash = "#/abs/" + last;
+}
+$("#btn-upload").onclick = () => $("#upload-in").click();
+$("#upload-in").onchange = (e) => { uploadPDFs(e.target.files); e.target.value = ""; };
+{
+  let depth = 0;
+  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+  addEventListener("dragenter", (e) => { if (!hasFiles(e)) return; depth++; $("#drop").classList.remove("hidden"); });
+  addEventListener("dragleave", (e) => { if (!hasFiles(e)) return; if (--depth <= 0) { depth = 0; $("#drop").classList.add("hidden"); } });
+  addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+  addEventListener("drop", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); depth = 0; $("#drop").classList.add("hidden");
+    uploadPDFs(e.dataTransfer.files);
+  });
 }
 function openSync() { $("#modal").classList.remove("hidden"); $("#sync-status").textContent = ""; $("#sync-ids").focus(); }
 $("#btn-sync").onclick = openSync;

@@ -26,12 +26,18 @@
       <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M12 4a8 8 0 0 1 7.75 6h-2.08A6 6 0 0 0 6.4 8.4L9 11H3V5l2 2A8 8 0 0 1 12 4Zm-7.75 10h2.08a6 6 0 0 0 11.27 1.6L15 13h6v6l-2-2A8 8 0 0 1 4.25 14Z"/></svg>
       Sync
     </button>
+    <button class="btn ghost" id="btn-upload" title="Upload a PDF from your computer (or drop one anywhere on the page)">
+      <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M11 16V7.8l-3.3 3.3-1.4-1.4L12 4l5.7 5.7-1.4 1.4L13 7.8V16h-2Zm-6 2h14v2H5v-2Z"/></svg>
+      Upload PDF
+    </button>
+    <input type="file" id="upload-in" accept="application/pdf,.pdf" multiple hidden>
     <a class="btn ghost" href="#/bookmarks" title="Bookmarks"><svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1Zm1 2v12.6l5-2.9 5 2.9V5H7Z"/></svg>Bookmarks</a>
     <div class="avatar" title="You">Y</div>
   </nav>
 </header>
 
 <main id="view"></main>
+<div id="drop" class="drop hidden"><div>Drop a PDF to add it to your library</div></div>
 
 <div id="modal" class="modal hidden">
   <div class="modal-card">

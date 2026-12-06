@@ -80,6 +80,12 @@ How to use it:
 
 The extension only talks to betaXiv on `localhost`. It sends nothing anywhere else.
 
+### Upload your own PDF
+A book, a draft, a paper behind a paywall: click **Upload PDF** in the top bar (or in the left sidebar), or drop PDF files anywhere on the page. It opens like any arXiv paper, so you can read it, highlight, leave notes, skim and chat with it, with citations to its pages.
+- The file stays on your computer, in `data/papers/ax-…/`. Uploading the same file again opens the existing copy instead of making a duplicate.
+- The title and authors come from the file name when it looks like `Title -- Author -- …` (common for books), otherwise from the PDF's own metadata (read with `pdfinfo` if Poppler is installed), otherwise from the file name.
+- Scanned PDFs need a text layer (OCR) for selection, notes and chat to work; most scanned books from libraries and archives already have one.
+
 ### Save a web page
 Some write-ups are only a blog post or a project page, with no arXiv paper. Paste its URL into the search box and press Enter. It takes about 10 to 25 seconds, then opens like a paper with an **Abstract | Web | PDF** switch.
 - **Web** (the default) is the real site, live: its own scripts, animations and buttons run, and it scrolls on the left as it does in your browser.

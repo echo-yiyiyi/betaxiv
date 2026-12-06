@@ -500,3 +500,8 @@ kbd { font: 11px Inter; border: 1px solid var(--border); border-radius: 4px; pad
 /* a note shown under its highlight in the PDF */
 .hl-note { position: absolute; z-index: 4; margin-top: 3px; max-width: 58%; padding: 5px 8px; background: #fffdf4; color: #3f3f46; font: 11.5px/1.45 Inter, system-ui, sans-serif; border: 1px solid #e7e2cf; border-left: 3px solid var(--c); border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.1); white-space: pre-wrap; cursor: pointer; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .hl-note:hover { -webkit-line-clamp: unset; box-shadow: 0 4px 14px rgba(0,0,0,.16); z-index: 5; }
+
+/* drop a PDF anywhere to upload it */
+.drop { position: fixed; inset: 0; z-index: 200; background: rgba(22, 112, 166, .10); backdrop-filter: blur(2px); display: grid; place-items: center; pointer-events: none; }
+.drop > div { border: 2px dashed var(--accent); border-radius: 18px; padding: 36px 48px; background: var(--bg, #fff); color: var(--accent); font-weight: 600; font-size: 17px; box-shadow: 0 12px 40px rgba(0,0,0,.12); }
+.drop.hidden { display: none; }
