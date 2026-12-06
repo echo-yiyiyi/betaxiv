@@ -47,13 +47,13 @@
 
   let marks = [], wanted = [];
   const NOTE_C = { yellow: "#f7d64a", green: "#7ed99b", blue: "#7cb8f5", pink: "#f59ac0" };
-  // a note with text: a small card right under the end of its highlight, in page coordinates
+  // a note with text: a small card just above its highlight, in page coordinates
   const drawNote = (it, r) => {
     const rs = [...r.getClientRects()].filter((x) => x.width > 1); if (!rs.length) return;
-    const last = rs.reduce((m, x) => (x.bottom > m.bottom ? x : m)), first = rs[0];
+    const first = rs[0];
     const d = document.createElement("div");
     d.className = "bx-note"; d.textContent = it.note; d.title = "Click to edit the note";
-    d.style.cssText = `position:absolute;z-index:2147483000;left:${first.left + scrollX}px;top:${last.bottom + scrollY + 4}px;max-width:min(420px,90vw);` +
+    d.style.cssText = `position:absolute;z-index:2147483000;left:${first.left + scrollX}px;top:${Math.min(...rs.map((x) => x.top)) + scrollY - 4}px;transform:translateY(-100%);max-width:min(420px,90vw);` +
       `box-sizing:border-box;padding:6px 9px;background:#fffdf4;color:#3f3f46;font:12.5px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;` +
       `border:1px solid #e7e2cf;border-left:3px solid ${NOTE_C[it.color] || NOTE_C.yellow};border-radius:7px;box-shadow:0 2px 8px rgba(0,0,0,.1);` +
       `white-space:pre-wrap;cursor:pointer;text-align:left;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;`;

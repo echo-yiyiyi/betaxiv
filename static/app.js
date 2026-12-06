@@ -1104,14 +1104,13 @@ function drawHighlights(pageEl) {
       pageEl.appendChild(d);
     });
     if (!a.note?.trim() || !a.rects.length) return;
-    const last = a.rects.reduce((m, r) => (r[1] + r[3] > m[1] + m[3] ? r : m));
     // notes stay hidden until you click their highlight; a dotted underline marks that one is there
     if (state.openNote !== a.id) { $$(`.hl[data-aid="${a.id}"]`, pageEl).forEach((h) => h.classList.add("has-note")); return; }
-    // the open note, right under the last line of its highlight
+    // the open note, just above the first line of its highlight, so it covers no text you are reading
     const c = document.createElement("div");
     c.className = "hl-note"; c.dataset.aid = a.id; c.title = "Click to edit the note";
     c.style.setProperty("--c", HL_COLORS[a.color] || HL_COLORS.yellow);
-    Object.assign(c.style, { left: Math.min(a.rects[0][0], 0.6) * 100 + "%", top: (last[1] + last[3]) * 100 + "%" });
+    Object.assign(c.style, { left: Math.min(a.rects[0][0], 0.6) * 100 + "%", top: Math.min(...a.rects.map((r) => r[1])) * 100 + "%" });
     c.textContent = a.note;
     c.onmousedown = (e) => e.stopPropagation();
     c.onclick = (e) => { e.stopPropagation(); editAnnotationNote(a, c.getBoundingClientRect()); };
