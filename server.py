@@ -73,6 +73,33 @@ def probe_model(mode):
     except OSError as e:
         sys.stderr.write("model probe failed: %s\n" % e)
 ATOM = "{http://www.w3.org/2005/Atom}"
+TRANSLATE_MODEL = os.environ.get("BETAXIV_TRANSLATE_MODEL", "haiku")  # a small, fast model is plenty
+
+
+def translate(text, lang="Chinese", context=""):
+    """Just the translation of a selected word or passage, short enough to keep as a note."""
+    text = re.sub(r"\s+", " ", text).strip()[:1500]
+    lang = re.sub(r"[^\w \-()]", "", lang)[:40] or "Chinese"
+    context = re.sub(r"\s+", " ", context).strip()[:600]
+    short = len(text.split()) <= 4
+    prompt = (
+        f"Translate into {lang}. Reply with the translation only: no quotes, no pinyin or romanization, no explanation, "
+        "no notes, and do not repeat the original.\n"
+        + ("This is a word or short phrase: give only its meaning as used in the context below, in a few words "
+           "(e.g. 2 to 6 characters for Chinese). If it has two clearly different senses there, give both separated by '; '.\n"
+           if short else "Translate the whole passage faithfully and concisely.\n")
+        + (f"\nContext (do not translate this): {context}\n" if context and short else "")
+        + f"\nText: {text}"
+    )
+    cmd = [CLAUDE_BIN, "-p", "--output-format", "text", "--model", TRANSLATE_MODEL,
+           "--disallowedTools", "Bash", "Edit", "Write", "Read", "Glob", "Grep", "WebFetch", "WebSearch", "NotebookEdit", "Task",
+           "--", prompt]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=90, cwd=DATA, stdin=subprocess.DEVNULL)
+    out = r.stdout.strip()
+    if r.returncode != 0 or not out:
+        raise RuntimeError((r.stderr or out or "translation failed").strip()[:300])
+    out = out.strip().strip('"“”「」').strip()
+    return out[:2000]
 ARXIV_NS = "{http://arxiv.org/schemas/atom}"
 
 DEFAULT_SYNC_QUERY = 'ti:OLMo OR ti:"OLMo 2" OR ti:OLMoE OR ti:Olmo'
@@ -1007,6 +1034,12 @@ class Handler(SimpleHTTPRequestHandler):
                 except (ValueError, RuntimeError, subprocess.TimeoutExpired) as e:
                     return self.send_json({"error": str(e)}, 400)
                 return self.send_json({"ok": True, "id": p["id"], "title": p["title"]})
+            if path == "/api/translate":
+                try:
+                    t = translate(str(body.get("text", "")), str(body.get("lang") or "Chinese"), str(body.get("context") or ""))
+                except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+                    return self.send_json({"error": str(e) or "translation failed"}, 502)
+                return self.send_json({"text": t})
             if path == "/api/import":
                 fmap = parse_library(body.get("text", ""), (body.get("folder") or "").strip() or None)
                 for extra in body.get("extra_ids") or []:  # library papers that sit in no folder

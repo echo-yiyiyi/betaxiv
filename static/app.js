@@ -1094,7 +1094,7 @@ function spansFor(pageEl, q) {
 /* ---------------- highlights (rects stored as fractions of page size, so they survive zoom) */
 function drawHighlights(pageEl) {
   const p = state.paper; if (!p || !pageEl) return;
-  $$(".hl, .hl-note, .hl-pen", pageEl).forEach((h) => h.remove());
+  $$(".hl, .hl-note", pageEl).forEach((h) => h.remove());
   const n = +pageEl.dataset.n;
   p.annotations.filter((a) => a.page === n).forEach((a) => {
     a.rects.forEach(([x, y, w, h]) => {
@@ -1105,17 +1105,8 @@ function drawHighlights(pageEl) {
     });
     if (!a.note?.trim() || !a.rects.length) return;
     const last = a.rects.reduce((m, r) => (r[1] + r[3] > m[1] + m[3] ? r : m));
-    if (state.openNote !== a.id) {
-      // notes stay hidden until you click their highlight; a small pen marks that one is there
-      const k = document.createElement("div");
-      k.className = "hl-pen"; k.dataset.aid = a.id; k.textContent = "✎"; k.title = "Show the note";
-      k.style.setProperty("--c", HL_COLORS[a.color] || HL_COLORS.yellow);
-      Object.assign(k.style, { left: (last[0] + last[2]) * 100 + "%", top: last[1] * 100 + "%" });
-      k.onmousedown = (e) => e.stopPropagation();
-      k.onclick = (e) => { e.stopPropagation(); setOpenNote(a.id); };
-      pageEl.appendChild(k);
-      return;
-    }
+    // notes stay hidden until you click their highlight; a dotted underline marks that one is there
+    if (state.openNote !== a.id) { $$(`.hl[data-aid="${a.id}"]`, pageEl).forEach((h) => h.classList.add("has-note")); return; }
     // the open note, right under the last line of its highlight
     const c = document.createElement("div");
     c.className = "hl-note"; c.dataset.aid = a.id; c.title = "Click to edit the note";
@@ -1282,7 +1273,7 @@ document.addEventListener("mouseup", (e) => {
   if (e.target.closest?.("#sel-pop")) return;
   setTimeout(() => {
     const sel = window.getSelection(); const text = sel.toString().trim();
-    if (e.target.closest?.(".hl-note, .hl-pen, .note-ed")) return;
+    if (e.target.closest?.(".hl-note, .note-ed")) return;
     if (!text && !e.target.closest?.("#hl-pop")) { const hit = hlAt(e); setOpenNote(hit?.id); if (hit) return showHlPop(hit, e); hideHlPop(); }
     const elOf = (n) => (n?.nodeType === 1 ? n : n?.parentElement);
     const ends = [elOf(sel.anchorNode), elOf(sel.focusNode)];
@@ -1290,7 +1281,11 @@ document.addEventListener("mouseup", (e) => {
     const startEl = ends.find(inText);
     if (!text || !startEl) return hideSel();
     const range = sel.getRangeAt(0), pageEl = startEl.closest(".page");
-    state.sel = { text: text.replace(/\s+/g, " ").slice(0, 1500), page: +pageEl.dataset.n, rects: selectionRects(pageEl) };
+    // the lines around the selection, so a single word is translated in its sense here
+    const line = startEl.closest(".textLayer span") || startEl;
+    const around = (el, dir) => { let out = "", x = el; while ((x = x?.[dir]) && out.length < 300) out = dir === "previousElementSibling" ? x.textContent + " " + out : out + " " + x.textContent; return out; };
+    const ctx = (around(line, "previousElementSibling") + " " + line.textContent + " " + around(line, "nextElementSibling")).replace(/\s+/g, " ").trim();
+    state.sel = { text: text.replace(/\s+/g, " ").slice(0, 1500), page: +pageEl.dataset.n, rects: selectionRects(pageEl), ctx };
     showSelPop(range.getBoundingClientRect());
     state.selRange = range.cloneRange();
   }, 10);
@@ -1300,6 +1295,18 @@ document.addEventListener("scroll", (e) => {
   followSel(state.selRange.getBoundingClientRect(), e.target.getBoundingClientRect());
 }, true);
 // Note: a note box opens right under the passage; saving highlights it with the note attached
+// Translate the selection and keep just the translation as the note of a new highlight
+async function translateToNote(s) {
+  const p = state.paper;
+  toast("Translating…", 30000);
+  const r = await api.post("/api/translate", { text: s.text, context: s.ctx || "", lang: lsGet("translateLang") || "Chinese" });
+  if (r.error || !r.text) return toast("Translation failed: " + (r.error || "no answer"));
+  if (state.paper !== p) return;
+  const a = await addHighlight(s, "blue", r.text);
+  state.openNote = a?.id || null;
+  drawHighlights($(`.page[data-n="${s.page}"]`)); drawWebHighlights();
+  toast("Translation saved as a note");
+}
 function noteFromSelection(s, rect) {
   openNoteEditor({ rect, quote: s.text, saveEmpty: false,
     onSave: (t) => addHighlight(s, "yellow", t).then(() => toast("Note saved")) });
@@ -1320,11 +1327,12 @@ selPop.onclick = (e) => {
   if (act === "note") return noteFromSelection(s, state.selRect || btn.getBoundingClientRect());
   if (act === "copy") { navigator.clipboard.writeText(s.text); return toast("Copied"); }
   if (act === "hl") { addHighlight(s, btn.dataset.color); return; }
+  if (act === "translate") return translateToNote(s);
   state.quote = s;
   if (act === "comment") { showPanel("comments"); $("#c-text")?.focus(); return; }
   showPanel("chat");
   if (act === "explain") sendChat("Explain this passage in plain terms, including any notation, and how it fits into the paper.");
-  if (act === "translate") sendChat(`Translate this passage into ${lsGet("translateLang") || "Chinese"}. Keep technical terms in English in parentheses. Then explain it in one or two sentences.`);
+
 };
 
 /* ---------------- Abstract view: abstract with page pointers, overview, contents */

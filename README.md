@@ -109,9 +109,10 @@ Click a paper to open the reader.
   - The **two-page** button in the toolbar shows pages side by side, like an open book; ‹ › then step a whole spread. Your choice is remembered.
 - **Select text** to get a popover:
   - *Ask* about the passage.
-  - *Explain*, *Translate*, *Comment* or *Copy* it.
+  - *Explain*, *Comment* or *Copy* it.
+  - *Translate* saves just the translation as the note of a new blue highlight, e.g. select *columnist* and the note reads 专栏作家. A single word is translated in its sense in the surrounding text. It uses a small fast model (Haiku; set `BETAXIV_TRANSLATE_MODEL` to change it) and takes 2 to 3 seconds. The target language is Chinese; set `localStorage.translateLang` in the browser console to change it.
   - Save it as a highlight in one of four colors.
-  - *✎ Note* opens a note box right under the passage (⌘↵ to save, Esc to cancel). Notes stay out of the way: a highlight with a note gets a small ✎, and clicking the ✎ or the highlight shows the note as a card under it (click elsewhere to hide it again; click the card to edit it). This works in the PDF and in the Web view. All notes are also listed in the Notes panel.
+  - *✎ Note* opens a note box right under the passage (⌘↵ to save, Esc to cancel). Notes stay out of the way: a highlight with a note gets a dotted underline, and clicking the highlight shows the note as a card under it (click elsewhere to hide it again; click the card to edit it). This works in the PDF and in the Web view. All notes are also listed in the Notes panel.
 - **Click a highlight** to change its color, add a note, ask about it, or delete it.
 - The **right-hand rail** opens these panels:
 
