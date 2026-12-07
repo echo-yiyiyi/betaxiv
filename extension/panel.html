@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>betaXiv</title>
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <header>
+    <img src="icons/32.png" alt="">
+    <div class="title"><b>betaXiv</b><span id="page"></span></div>
+    <button id="new" title="Start a new conversation">New</button>
+  </header>
+  <main id="log">
+    <p class="empty" id="empty">Select text on a page and click <b>Explain</b>, or ask anything about this page below.</p>
+  </main>
+  <form id="ask">
+    <textarea id="q" rows="2" placeholder="Ask about this page…"></textarea>
+    <button id="send" type="submit" title="Send (Enter)">↑</button>
+  </form>
+  <script src="panel.js"></script>
+</body>
+</html>

@@ -186,9 +186,14 @@
     pop.replaceChildren(...dots(null, (c) => { hidePop(); add(sel, c); }), Object.assign(document.createElement("span"), { className: "sep" }),
       button("Note", () => { hidePop(); openEditor(null, sel.rect, sel); }),
       button("Translate", () => toNote(sel, "translate", "Translating…", "Translation saved as a note")),
-      button("Explain", () => toNote(sel, "explain", "Explaining…", "Explanation saved as a note")));
+      button("Explain", () => {
+        hidePop();
+        // the side panel explains it and takes follow-up questions; it can save the answer as a note
+        call("panel", { req: { quote: sel.text, context: sel.context, ...sel.around, url: pageUrl(), title: document.title, pageText: pageText() } })
+          .then((r) => r.ok || toast(r.error || "Could not open the side panel"));
+      }));
     pop.children[pop.children.length - 2].title = "Translate and keep the translation as a note";
-    pop.lastChild.title = "Explain it in context and keep the explanation as a note";
+    pop.lastChild.title = "Explain it in the side panel, and ask more about this page";
     place(pop, sel.rect);
   };
   const showHlPop = (it, rect) => {
@@ -219,6 +224,13 @@
   // clicks inside our UI must not clear the page selection or reach the page
   for (const t of ["mousedown", "mouseup", "click", "keydown", "keyup"]) host.addEventListener(t, (e) => e.stopPropagation());
   pop.addEventListener("mousedown", (e) => e.preventDefault());
+
+  const pageText = () => (document.body?.innerText || "").replace(/\n{3,}/g, "\n\n").slice(0, 40000);
+  // the side panel asks what this page is, and tells it to show a note it just saved
+  chrome.runtime.onMessage.addListener((m, _s, reply) => {
+    if (m?.type === "bx-page") reply({ url: pageUrl(), title: document.title, pageText: pageText() });
+    if (m?.type === "bx-reload") load();
+  });
 
   // ---------------------------------------------------------------- page events
   const inEditable = (n) => { const el = n?.nodeType === 1 ? n : n?.parentElement; return !!el?.closest("input,textarea,select,[contenteditable=''],[contenteditable=true]"); };

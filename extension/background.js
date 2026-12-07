@@ -27,9 +27,12 @@ chrome.runtime.onInstalled.addListener(() => {
     chrome.contextMenus.create({ id: "link", title: "Open in betaXiv", contexts: ["link"],
       targetUrlPatterns: ["*://arxiv.org/*", "*://*.arxiv.org/*", "*://alphaxiv.org/*", "*://*.alphaxiv.org/*"] });
     chrome.contextMenus.create({ id: "page", title: "Open this page in betaXiv", contexts: ["page"] });
+    chrome.contextMenus.create({ id: "explain", title: "Explain with betaXiv", contexts: ["selection"] });
   });
 });
-chrome.contextMenus.onClicked.addListener((info, tab) => openInBetaXiv(info.menuItemId === "link" ? info.linkUrl : info.pageUrl, { tab }));
+chrome.contextMenus.onClicked.addListener((info, tab) => info.menuItemId === "explain"
+  ? explainInPanel(tab, { quote: info.selectionText || "" })
+  : openInBetaXiv(info.menuItemId === "link" ? info.linkUrl : info.pageUrl, { tab }));
 
 chrome.runtime.onMessage.addListener((msg, sender) => {
   if (msg?.type === "open") openInBetaXiv(msg.url, { tab: sender.tab, replace: !!msg.replace });
@@ -47,8 +50,18 @@ async function api(path, body) {
 const badge = (tabId, n) => chrome.action.setBadgeText({ tabId, text: n ? String(n) : "" }).catch(() => {});
 chrome.action.setBadgeBackgroundColor?.({ color: "#1670a6" });
 
+// Explain: open the side panel next to the page, and leave the request where the panel picks it up.
+// sidePanel.open must run straight away in the click's turn, before anything is awaited.
+function explainInPanel(tab, req, reply) {
+  const opened = chrome.sidePanel.open({ windowId: tab.windowId });
+  chrome.storage.session.set({ pending: { ...req, tabId: tab.id, windowId: tab.windowId, nonce: Date.now() } });
+  opened.then(() => reply?.({ ok: true }), (e) => reply?.({ ok: false, error: e.message }));
+}
+chrome.storage.session.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" });
+
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg?.type !== "bx") return;
+  if (msg.op === "panel") { explainInPanel(sender.tab, msg.req, reply); return true; }
   const tab = sender.tab?.id;
   (async () => {
     if (msg.op === "load") {

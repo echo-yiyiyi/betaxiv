@@ -77,7 +77,11 @@ How to use it:
 - **Highlights and notes on any web page**:
   - Select text and a small bar appears with four colours, *Note*, *Translate* and *Explain*.
   - *Translate* works as in the reader: it saves only the translation, as the note of a yellow highlight, translated in the sense of its sentence.
-  - *Explain* saves a short explanation (one to three sentences) of what the selection means where it stands, as the note of a yellow highlight. It is written in the *Translate* language and takes about 4 seconds with Haiku (set `BETAXIV_EXPLAIN_MODEL` to change it).
+  - *Explain* opens the betaXiv side panel next to the page, with a short explanation of the selection as it is used there. You can also right-click a selection → *Explain with betaXiv*.
+    - The answer streams in, written in the *Translate* language, with the whole page as context.
+    - Ask follow-up questions about the page in the box at the bottom. Each page has its own conversation; *New* starts over.
+    - *Save as note* keeps an answer as the note of a yellow highlight on the selected text.
+    - It uses Haiku (set `BETAXIV_EXPLAIN_MODEL` to change it). The first words arrive in about 2 seconds.
   - Notes stay hidden. A highlight with a note has a dotted underline; click it to show the note just above it and a bar to recolour, edit or delete.
   - When you come back to the page, your highlights are there again. Each one is found by its text and a few words around it, so they survive layout changes and pages that load their content with scripts.
   - The toolbar icon shows how many notes the page has.
@@ -89,7 +93,7 @@ How to use it:
 
 The extension only talks to betaXiv on `localhost`. It sends nothing anywhere else. To show the highlight bar on every site it asks to read and change web pages. It stores nothing in the page, and pages cannot read your notes.
 
-betaXiv accepts requests from the extension only for notes and translation, and only from its own ID. That ID is fixed by the `key` in `extension/manifest.json`. A build with another ID, for example from a store, can be allowed with `BETAXIV_EXTENSION_IDS=<id>`. If you had loaded the extension before, click its reload button in `chrome://extensions`.
+betaXiv accepts requests from the extension only for notes, translation and the side panel, and only from its own ID. That ID is fixed by the `key` in `extension/manifest.json`. A build with another ID, for example from a store, can be allowed with `BETAXIV_EXTENSION_IDS=<id>`. If you had loaded the extension before, click its reload button in `chrome://extensions`.
 
 ### Upload your own PDF
 A book, a draft, a paper behind a paywall: click **Upload PDF** in the top bar (or in the left sidebar), or drop PDF files anywhere on the page. It opens like any arXiv paper, so you can read it, highlight, leave notes, skim and chat with it, with citations to its pages.
@@ -302,7 +306,7 @@ server.py      HTTP server, arXiv sync, Claude Code bridge, import
 betaxiv.sh     Start / stop / restart the server in a tmux session
 *.command      Double-click Start / Stop launchers for macOS Finder
 app/           Source and icon for betaXiv.app (built by ./betaxiv.sh app)
-extension/     Browser extension: highlights, notes, translate and explain on any page; opens arXiv papers in betaXiv
+extension/     Browser extension: highlights, notes, translate on any page; Explain in a side panel; opens arXiv papers in betaXiv
 recommend.py   For You ranking and similar papers
 texsrc.py      Reads section structure from arXiv LaTeX sources
 webpage.py     Saves a web page as a PDF (and a static copy) via headless Chrome (DevTools protocol)
