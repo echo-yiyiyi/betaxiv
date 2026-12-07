@@ -125,6 +125,33 @@ def translate(text, lang="Chinese", context=""):
         out = re.sub(r"^\s*(line\s*2\s*[:：]|2[.:：)]\s*)", "", out, flags=re.I)
     out = out.strip().strip('"“”「」').strip()
     return out[:2000]
+def explain(text, lang="Chinese", context="", title=""):
+    """A short explanation of a selected word or passage as used where it stands, short enough to keep as a note."""
+    text = re.sub(r"\s+", " ", text).strip()[:1500]
+    lang = re.sub(r"[^\w \-()]", "", lang)[:40] or "Chinese"
+    context = re.sub(r"\s+", " ", context).strip()[:900]
+    title = re.sub(r"\s+", " ", title).strip()[:200]
+    prompt = (
+        (f"Page: {title}\n" if title else "")
+        + (f"Surrounding text: {context}\n" if context else "")
+        + f"\nSelected: {text}\n\n"
+        f"Explain the selected text as it is used here, in {lang}, for a reader who just stopped at it: what it means or "
+        "refers to, and for a term, acronym or name, what it is. Use plain words, 1 to 3 short sentences "
+        f"(for Chinese at most about 100 characters). Do not restate the selected text, translate the whole passage, "
+        "or comment on the surrounding text."
+    )
+    cmd = [CLAUDE_BIN, "-p", "--output-format", "text", "--model", os.environ.get("BETAXIV_EXPLAIN_MODEL", TRANSLATE_MODEL),
+           "--system-prompt", "You explain words and passages to a reader in a few plain sentences. "
+           "No preamble, headings, lists, quotes or markdown.",
+           "--disallowedTools", "Bash", "Edit", "Write", "Read", "Glob", "Grep", "WebFetch", "WebSearch", "NotebookEdit", "Task",
+           "--", prompt]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=90, cwd=DATA, stdin=subprocess.DEVNULL)
+    out = r.stdout.strip()
+    if r.returncode != 0 or not out:
+        raise RuntimeError((r.stderr or out or "explanation failed").strip()[:300])
+    return re.sub(r"\*\*|__", "", out)[:2000]
+
+
 ARXIV_NS = "{http://arxiv.org/schemas/atom}"
 
 DEFAULT_SYNC_QUERY = 'ti:OLMo OR ti:"OLMo 2" OR ti:OLMoE OR ti:Olmo'
@@ -155,7 +182,7 @@ MAX_UPLOAD = 100 * 1024 * 1024
 # only the web-notes and translate endpoints. Add other IDs (e.g. a store build) with BETAXIV_EXTENSION_IDS.
 EXTENSION_ORIGINS = {"chrome-extension://" + i for i in
                      ["pmcldmpbfeppablhbddgllkdbdeimhjd"] + os.environ.get("BETAXIV_EXTENSION_IDS", "").split(",") if i.strip()}
-EXTENSION_PATHS = ("/api/translate", "/api/webnotes")
+EXTENSION_PATHS = ("/api/translate", "/api/explain", "/api/webnotes")
 WEBNOTES = os.path.join(DATA, "webnotes")
 
 
@@ -1119,6 +1146,12 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json(webnotes_edit(body))
                 except ValueError as e:
                     return self.send_json({"error": str(e)}, 400)
+            if path == "/api/explain":
+                try:
+                    t = explain(str(body.get("text", "")), str(body.get("lang") or "Chinese"), str(body.get("context") or ""), str(body.get("title") or ""))
+                except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+                    return self.send_json({"error": str(e) or "explanation failed"}, 502)
+                return self.send_json({"text": t})
             if path == "/api/translate":
                 try:
                     t = translate(str(body.get("text", "")), str(body.get("lang") or "Chinese"), str(body.get("context") or ""))

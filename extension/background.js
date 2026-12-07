@@ -65,6 +65,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const { translateLang } = await chrome.storage.sync.get({ translateLang: "Chinese" });
       return api("/api/translate", { text: msg.text, context: msg.context, lang: translateLang });
     }
+    if (msg.op === "explain") {
+      const { translateLang } = await chrome.storage.sync.get({ translateLang: "Chinese" });
+      return api("/api/explain", { text: msg.text, context: msg.context, title: msg.title, lang: translateLang });
+    }
   })().then((d) => reply({ ok: true, data: d }), (e) => reply({ ok: false, error: /fetch/i.test(e.message) ? "betaXiv is not running" : e.message }));
   return true;
 });

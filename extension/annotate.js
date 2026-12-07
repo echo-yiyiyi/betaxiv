@@ -68,7 +68,7 @@
     el = el.closest("p,li,td,th,dd,blockquote,h1,h2,h3,h4,h5,h6,figcaption,article,section,div") || el;
     while (el.parentElement && el !== document.body && el.textContent.trim().length < 80) el = el.parentElement;
     const all = el.textContent.replace(/\s+/g, " "), k = all.indexOf(text.replace(/\s+/g, " "));
-    return k < 0 ? all.slice(0, 600) : all.slice(Math.max(0, k - 300), k + text.length + 300);
+    return k < 0 ? all.slice(0, 900) : all.slice(Math.max(0, k - 400), k + text.length + 400);
   };
 
   // ---------------------------------------------------------------- drawing
@@ -175,16 +175,20 @@
     const b = button("", () => fn(c), "dot" + (c === cur ? " on" : "")); b.style.background = v; b.title = c[0].toUpperCase() + c.slice(1); return b;
   });
 
+  // Translate / Explain: ask betaXiv, then keep the answer as the note of a yellow highlight
+  const toNote = async (sel, op, busy, done) => {
+    hidePop(); toast(busy, 0);
+    const r = await call(op, { text: sel.text, context: sel.context, title: document.title });
+    if (!r.ok || !r.data?.text) return toast(r.error || r.data?.error || "That did not work");
+    if (await add(sel, "yellow", r.data.text)) toast(done);
+  };
   const showSelPop = (sel) => {
     pop.replaceChildren(...dots(null, (c) => { hidePop(); add(sel, c); }), Object.assign(document.createElement("span"), { className: "sep" }),
       button("Note", () => { hidePop(); openEditor(null, sel.rect, sel); }),
-      button("Translate", async () => {
-        hidePop(); toast("Translating…", 0);
-        const r = await call("translate", { text: sel.text, context: sel.context });
-        if (!r.ok || !r.data?.text) return toast(r.error || r.data?.error || "Translation failed");
-        if (await add(sel, "yellow", r.data.text)) toast("Translation saved as a note");
-      }));
-    pop.lastChild.title = "Translate and keep the translation as a note";
+      button("Translate", () => toNote(sel, "translate", "Translating…", "Translation saved as a note")),
+      button("Explain", () => toNote(sel, "explain", "Explaining…", "Explanation saved as a note")));
+    pop.children[pop.children.length - 2].title = "Translate and keep the translation as a note";
+    pop.lastChild.title = "Explain it in context and keep the explanation as a note";
     place(pop, sel.rect);
   };
   const showHlPop = (it, rect) => {

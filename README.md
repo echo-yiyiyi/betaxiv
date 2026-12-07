@@ -75,8 +75,9 @@ How to use it:
 - **Right-click an arXiv link** → *Open in betaXiv*.
 - **If betaXiv is not running**, a page tells you how to start it, then continues to the paper once it is up.
 - **Highlights and notes on any web page**:
-  - Select text and a small bar appears with four colours, *Note* and *Translate*.
+  - Select text and a small bar appears with four colours, *Note*, *Translate* and *Explain*.
   - *Translate* works as in the reader: it saves only the translation, as the note of a yellow highlight, translated in the sense of its sentence.
+  - *Explain* saves a short explanation (one to three sentences) of what the selection means where it stands, as the note of a yellow highlight. It is written in the *Translate* language and takes about 4 seconds with Haiku (set `BETAXIV_EXPLAIN_MODEL` to change it).
   - Notes stay hidden. A highlight with a note has a dotted underline; click it to show the note just above it and a bar to recolour, edit or delete.
   - When you come back to the page, your highlights are there again. Each one is found by its text and a few words around it, so they survive layout changes and pages that load their content with scripts.
   - The toolbar icon shows how many notes the page has.
@@ -301,7 +302,7 @@ server.py      HTTP server, arXiv sync, Claude Code bridge, import
 betaxiv.sh     Start / stop / restart the server in a tmux session
 *.command      Double-click Start / Stop launchers for macOS Finder
 app/           Source and icon for betaXiv.app (built by ./betaxiv.sh app)
-extension/     Browser extension: highlights, notes and translation on any page; opens arXiv papers in betaXiv
+extension/     Browser extension: highlights, notes, translate and explain on any page; opens arXiv papers in betaXiv
 recommend.py   For You ranking and similar papers
 texsrc.py      Reads section structure from arXiv LaTeX sources
 webpage.py     Saves a web page as a PDF (and a static copy) via headless Chrome (DevTools protocol)
