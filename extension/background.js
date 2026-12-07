@@ -34,3 +34,37 @@ chrome.contextMenus.onClicked.addListener((info, tab) => openInBetaXiv(info.menu
 chrome.runtime.onMessage.addListener((msg, sender) => {
   if (msg?.type === "open") openInBetaXiv(msg.url, { tab: sender.tab, replace: !!msg.replace });
 });
+
+// Highlights, notes and translation on any web page (annotate.js). Content scripts cannot call
+// localhost themselves, so they ask here; notes are kept by your local betaXiv, per URL.
+async function api(path, body) {
+  const base = `http://localhost:${(await conf()).port}`;
+  const r = await fetch(base + path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : { cache: "no-store" });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `betaXiv answered ${r.status}`);
+  return j;
+}
+const badge = (tabId, n) => chrome.action.setBadgeText({ tabId, text: n ? String(n) : "" }).catch(() => {});
+chrome.action.setBadgeBackgroundColor?.({ color: "#1670a6" });
+
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (msg?.type !== "bx") return;
+  const tab = sender.tab?.id;
+  (async () => {
+    if (msg.op === "load") {
+      const d = await api("/api/webnotes?url=" + encodeURIComponent(msg.url));
+      badge(tab, d.items?.length);
+      return d;
+    }
+    if (msg.op === "edit") {
+      const d = await api("/api/webnotes", msg.body);
+      badge(tab, d.items?.length);
+      return d;
+    }
+    if (msg.op === "translate") {
+      const { translateLang } = await chrome.storage.sync.get({ translateLang: "Chinese" });
+      return api("/api/translate", { text: msg.text, context: msg.context, lang: translateLang });
+    }
+  })().then((d) => reply({ ok: true, data: d }), (e) => reply({ ok: false, error: /fetch/i.test(e.message) ? "betaXiv is not running" : e.message }));
+  return true;
+});

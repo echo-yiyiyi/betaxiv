@@ -1,0 +1,6 @@
+/* betaXiv highlights on web pages (CSS Custom Highlight API) */
+::highlight(betaxiv-yellow) { background: rgba(247, 214, 74, .55); }
+::highlight(betaxiv-green) { background: rgba(126, 217, 155, .55); }
+::highlight(betaxiv-blue) { background: rgba(124, 184, 245, .55); }
+::highlight(betaxiv-pink) { background: rgba(245, 154, 192, .55); }
+::highlight(betaxiv-noted) { text-decoration: underline dotted rgba(63, 63, 70, .75) 1.5px; text-underline-offset: 3px; }

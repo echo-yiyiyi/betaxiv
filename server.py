@@ -151,6 +151,50 @@ LOCAL_RE = r"ax-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 # browser pages allowed to push private PDFs into this library (the bookmarklet runs there)
 UPLOAD_ORIGINS = {"https://www.alphaxiv.org", "https://alphaxiv.org"}
 MAX_UPLOAD = 100 * 1024 * 1024
+# the betaXiv browser extension (its ID is fixed by the "key" in extension/manifest.json); it may call
+# only the web-notes and translate endpoints. Add other IDs (e.g. a store build) with BETAXIV_EXTENSION_IDS.
+EXTENSION_ORIGINS = {"chrome-extension://" + i for i in
+                     ["pmcldmpbfeppablhbddgllkdbdeimhjd"] + os.environ.get("BETAXIV_EXTENSION_IDS", "").split(",") if i.strip()}
+EXTENSION_PATHS = ("/api/translate", "/api/webnotes")
+WEBNOTES = os.path.join(DATA, "webnotes")
+
+
+def webnotes_file(url):
+    return os.path.join(WEBNOTES, hashlib.sha256(url.encode()).hexdigest()[:32] + ".json")
+
+
+def webnotes_edit(body):
+    """Highlights and notes on any web page, kept per URL: {url, title, items: [{id, text, prefix, suffix, color, note}]}."""
+    url = str(body.get("url", ""))[:2000]
+    if not re.match(r"https?://", url):
+        raise ValueError("bad url")
+    f = webnotes_file(url)
+    with _lock:
+        doc = read_json(f, {"url": url, "title": "", "items": []})
+        act = body.get("action", "add")
+        clip = lambda v, k: str(v or "")[:k]
+        if act == "add":
+            doc["items"].append({"id": "w%d" % int(time.time() * 1000), "text": clip(body.get("text"), 3000),
+                                 "prefix": clip(body.get("prefix"), 64), "suffix": clip(body.get("suffix"), 64),
+                                 "color": clip(body.get("color") or "yellow", 10), "note": clip(body.get("note"), 5000),
+                                 "ts": int(time.time())})
+        elif act == "update":
+            for a in doc["items"]:
+                if a["id"] == body.get("id"):
+                    for k in ("note", "color"):
+                        if k in body:
+                            a[k] = clip(body[k], 5000)
+        elif act == "delete":
+            doc["items"] = [a for a in doc["items"] if a["id"] != body.get("id")]
+        if body.get("title"):
+            doc["title"] = clip(body["title"], 400)
+        doc["updated"] = int(time.time())
+        if doc["items"]:
+            os.makedirs(WEBNOTES, exist_ok=True)
+            write_json(f, doc)
+        elif os.path.exists(f):
+            os.remove(f)
+    return doc
 
 
 def is_local(pid):
@@ -802,6 +846,15 @@ class Handler(SimpleHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         path, q = u.path, urllib.parse.parse_qs(u.query)
         try:
+            if path == "/api/webnotes":
+                o = self.headers.get("Origin")
+                if o and o not in READER_ORIGINS and o not in EXTENSION_ORIGINS:
+                    return self.send_json({"error": "cross-origin request refused"}, 403)
+                if q.get("url"):
+                    return self.send_json(read_json(webnotes_file(q["url"][0]), {"url": q["url"][0], "items": []}))
+                pages = [read_json(os.path.join(WEBNOTES, n), {}) for n in sorted(os.listdir(WEBNOTES))] if os.path.isdir(WEBNOTES) else []
+                return self.send_json([{"url": p.get("url"), "title": p.get("title", ""), "count": len(p.get("items", [])),
+                                        "updated": p.get("updated", 0)} for p in pages if p.get("items")])
             if path == "/api/models":
                 for m in MODE_MODEL:
                     if m not in _models:
@@ -1033,7 +1086,9 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
         o = self.headers.get("Origin")
-        if o and o not in READER_ORIGINS and path != "/api/upload-private":
+        if o and o in EXTENSION_ORIGINS and path not in EXTENSION_PATHS:
+            return self.send_json({"error": "not allowed for the extension"}, 403)
+        if o and o not in READER_ORIGINS and o not in EXTENSION_ORIGINS and path != "/api/upload-private":
             # another site (or a web page shown in the reader) tried to call the API from the browser
             return self.send_json({"error": "cross-origin request refused"}, 403)
         if path in ("/api/upload-private", "/api/upload-pdf"):
@@ -1059,6 +1114,11 @@ class Handler(SimpleHTTPRequestHandler):
                 except (ValueError, RuntimeError, subprocess.TimeoutExpired) as e:
                     return self.send_json({"error": str(e)}, 400)
                 return self.send_json({"ok": True, "id": p["id"], "title": p["title"]})
+            if path == "/api/webnotes":
+                try:
+                    return self.send_json(webnotes_edit(body))
+                except ValueError as e:
+                    return self.send_json({"error": str(e)}, 400)
             if path == "/api/translate":
                 try:
                     t = translate(str(body.get("text", "")), str(body.get("lang") or "Chinese"), str(body.get("context") or ""))

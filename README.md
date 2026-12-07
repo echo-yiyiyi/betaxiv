@@ -58,7 +58,7 @@ Without building the app, you can also double-click **Start betaXiv.command** in
   - "Show fewer papers like this" teaches For You what to skip.
 
 ### Browser extension
-Open the arXiv paper you are looking at in betaXiv with one click. It works in Chrome, Edge, Brave and Arc.
+The betaXiv extension does two things. It lets you highlight, take notes and translate on any web page, and it opens the arXiv paper you are looking at in betaXiv with one click. It works in Chrome, Edge, Brave and Arc.
 
 To install it:
 1. Open `chrome://extensions` (or `edge://extensions`).
@@ -74,11 +74,21 @@ How to use it:
   - On any other page, it opens betaXiv and asks whether to save that page.
 - **Right-click an arXiv link** → *Open in betaXiv*.
 - **If betaXiv is not running**, a page tells you how to start it, then continues to the paper once it is up.
+- **Highlights and notes on any web page**:
+  - Select text and a small bar appears with four colours, *Note* and *Translate*.
+  - *Translate* works as in the reader: it saves only the translation, as the note of a yellow highlight, translated in the sense of its sentence.
+  - Notes stay hidden. A highlight with a note has a dotted underline; click it to show the note just above it and a bar to recolour, edit or delete.
+  - When you come back to the page, your highlights are there again. Each one is found by its text and a few words around it, so they survive layout changes and pages that load their content with scripts.
+  - The toolbar icon shows how many notes the page has.
+  - They are kept by your local betaXiv in `data/webnotes/`, one file per page. betaXiv has to be running.
 - **Options** (right-click the toolbar icon → *Options*):
   - The port, if you do not use 8787.
   - *Open arXiv abstract pages in betaXiv automatically*.
+  - Whether the highlight bar appears when you select text, and the language *Translate* uses (Chinese by default).
 
-The extension only talks to betaXiv on `localhost`. It sends nothing anywhere else.
+The extension only talks to betaXiv on `localhost`. It sends nothing anywhere else. To show the highlight bar on every site it asks to read and change web pages. It stores nothing in the page, and pages cannot read your notes.
+
+betaXiv accepts requests from the extension only for notes and translation, and only from its own ID. That ID is fixed by the `key` in `extension/manifest.json`. A build with another ID, for example from a store, can be allowed with `BETAXIV_EXTENSION_IDS=<id>`. If you had loaded the extension before, click its reload button in `chrome://extensions`.
 
 ### Upload your own PDF
 A book, a draft, a paper behind a paywall: click **Upload PDF** in the top bar (or in the left sidebar), or drop PDF files anywhere on the page. It opens like any arXiv paper, so you can read it, highlight, leave notes, skim and chat with it, with citations to its pages.
@@ -291,7 +301,7 @@ server.py      HTTP server, arXiv sync, Claude Code bridge, import
 betaxiv.sh     Start / stop / restart the server in a tmux session
 *.command      Double-click Start / Stop launchers for macOS Finder
 app/           Source and icon for betaXiv.app (built by ./betaxiv.sh app)
-extension/     Browser extension: open arXiv papers in betaXiv
+extension/     Browser extension: highlights, notes and translation on any page; opens arXiv papers in betaXiv
 recommend.py   For You ranking and similar papers
 texsrc.py      Reads section structure from arXiv LaTeX sources
 webpage.py     Saves a web page as a PDF (and a static copy) via headless Chrome (DevTools protocol)
