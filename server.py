@@ -10,6 +10,7 @@ Backend: Python stdlib only.
 
 Run:  python3 server.py  [--port 8787]
 """
+import difflib
 import hashlib
 import json
 import os
@@ -17,6 +18,7 @@ import re
 import subprocess
 import sys
 import threading
+import unicodedata
 import time
 import urllib.parse
 import urllib.request
@@ -24,7 +26,6 @@ import xml.etree.ElementTree as ET
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 import recommend
-import unicodedata
 import texsrc
 import webpage
 import html as htmllib
@@ -130,6 +131,7 @@ ARXIV_NS = "{http://arxiv.org/schemas/atom}"
 DEFAULT_SYNC_QUERY = 'ti:OLMo OR ti:"OLMo 2" OR ti:OLMoE OR ti:Olmo'
 
 _lock = threading.Lock()
+_chat_procs = {}  # paper id -> the Claude Code process answering in its chat, so Stop can end it
 
 
 # ----------------------------------------------------------------- storage
@@ -312,6 +314,60 @@ def arxiv_query(search=None, ids=None, max_results=30):
         params["sortOrder"] = "descending"
     url = "https://export.arxiv.org/api/query?" + urllib.parse.urlencode(params)
     return parse_atom(http_get(url))
+
+
+STOP_WORDS = set("a an and are as at be by for from how in into is it of on or the to via what when with without".split())
+# words people add to a title from memory that the real title often lacks
+GENERIC_WORDS = set("paper report technical tech survey study model models approach towards toward new novel using based method".split())
+_search_cache = {}
+
+
+def norm_words(t):
+    return re.sub(r"[^\w]+", " ", unicodedata.normalize("NFKD", t).lower()).split()
+
+
+def search_arxiv(q):
+    """Papers on arXiv whose title matches q, best match first; forgiving about punctuation, word order and a typo."""
+    q = re.sub(r"\s+", " ", q).strip()[:300]
+    words = [w for w in norm_words(q) if w not in STOP_WORDS][:10]
+    if not words:
+        return []
+    key = " ".join(words)
+    hit = _search_cache.get(key)
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    def run(search, n):
+        url = "https://export.arxiv.org/api/query?" + urllib.parse.urlencode(
+            {"search_query": search, "start": 0, "max_results": n, "sortBy": "relevance"})
+        try:
+            return parse_atom(http_get(url, timeout=25))
+        except Exception as e:
+            sys.stderr.write("arXiv search failed: %s\n" % e)
+            return []
+    found = run(" AND ".join("ti:%s" % w for w in words), 15)       # every word in the title, in any order
+    def more(search, n):
+        time.sleep(1)  # arXiv API etiquette
+        seen = {p["id"] for p in found}
+        return [p for p in run(search, n) if p["id"] not in seen]
+    core = [w for w in words if w not in GENERIC_WORDS]
+    if len(found) < 5 and core and len(core) < len(words):            # "... technical report" the title does not say
+        found += more(" AND ".join("ti:%s" % w for w in core), 15)
+    if len(found) < 5 and len(words) > 1:                             # a typo or a missing word: any of them
+        found += more(" OR ".join("ti:%s" % w for w in words), 40)
+    qn = " ".join(norm_words(q))
+    titles = {p["id"]: set(norm_words(p["title"])) for p in found}
+    has = lambda tw, w: w in tw or any(x.startswith(w) for x in tw)
+    # a word that few of the results share (e.g. "minimax") tells more than one most share (e.g. "report")
+    weight = {w: 1 / (1 + sum(has(tw, w) for tw in titles.values())) + (0 if w in GENERIC_WORDS else 0.5) for w in words}
+    total = sum(weight.values())
+    def score(p):
+        t = " ".join(norm_words(p["title"]))
+        overlap = sum(weight[w] for w in words if has(titles[p["id"]], w)) / total
+        return overlap * 3 + difflib.SequenceMatcher(None, qn, t).ratio() + (1 if qn in t else 0)
+    found.sort(key=score, reverse=True)
+    found = found[:12]
+    _search_cache[key] = (time.time(), found)
+    return found
 
 
 KEEP_FIELDS = ("likes", "liked", "bookmarked", "views", "status", "folders", "tags", "added_at", "source", "dismissed", "opened_at")
@@ -638,7 +694,7 @@ def claude_cmd(system, session_id=None, model=None, add_dirs=()):
     return cmd
 
 
-def run_claude_stream(pid, prompt, system, session_id=None, model=None, add_dirs=()):
+def run_claude_stream(pid, prompt, system, session_id=None, model=None, add_dirs=(), on_start=None):
     """Yield ('text', str) / ('tool', str) / ('session', id) / ('error', str) / ('done', None)."""
     d = paper_dir(pid)
     ensure_pdf(pid)
@@ -649,13 +705,25 @@ def run_claude_stream(pid, prompt, system, session_id=None, model=None, add_dirs
     db = load_db()
     meta = db["papers"].get(pid) or db["papers"].get(base_id(pid)) or {"id": pid}
     write_json(os.path.join(d, "meta.json"), meta)
-    yield from stream_cmd(claude_cmd(system, session_id, model, add_dirs) + ["--", prompt], d)
+    yield from stream_cmd(claude_cmd(system, session_id, model, add_dirs) + ["--", prompt], d, on_start)
 
 
-def stream_cmd(cmd, cwd):
-    """Run a `claude -p --output-format stream-json --include-partial-messages` command and yield its events."""
+def stream_cmd(cmd, cwd, on_start=None):
+    """Run a `claude -p --output-format stream-json --include-partial-messages` command and yield its events.
+    If the caller stops early (the reader pressed Stop or went away), the process is ended."""
     proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
                             text=True, bufsize=1)
+    if on_start:
+        on_start(proc)
+    try:
+        yield from _stream_events(proc)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+def _stream_events(proc):
     got_text = False
     for line in proc.stdout:
         line = line.strip()
@@ -685,7 +753,7 @@ def stream_cmd(cmd, cwd):
             if ev.get("is_error"):
                 yield ("error", str(ev.get("result") or "Claude Code returned an error"))
     proc.wait()
-    if proc.returncode not in (0, None) and not got_text:
+    if proc.returncode not in (0, None) and not got_text and proc.returncode > 0:
         err = proc.stderr.read()[-800:]
         yield ("error", "claude exited %s: %s" % (proc.returncode, err))
     yield ("done", None)
@@ -893,6 +961,10 @@ class Handler(SimpleHTTPRequestHandler):
                     if m not in _models:
                         probe_model(m)
                 return self.send_json({m: {"id": _models.get(m, ""), "label": model_label(_models.get(m, ""))} for m in MODE_MODEL})
+            if path == "/api/search":
+                found = search_arxiv((q.get("q") or [""])[0])
+                db = load_db()["papers"]
+                return self.send_json([{**p, "in_library": db.get(p["id"], {}).get("source") == "library"} for p in found])
             if path == "/api/papers":
                 db = load_db()
                 lib = [p for p in db["papers"].values() if p.get("source", "library") == "library"]
@@ -1320,6 +1392,12 @@ class Handler(SimpleHTTPRequestHandler):
                 with open(os.path.join(paper_dir(safe_id(m.group(1))), "notes.md"), "w") as fh:
                     fh.write(str(body.get("text", ""))[:200000])
                 return self.send_json({"ok": True})
+            m = re.fullmatch(r"/api/chat/(.+)/stop", path)
+            if m:
+                proc = _chat_procs.get(safe_id(m.group(1)))
+                if proc and proc.poll() is None:
+                    proc.kill()
+                return self.send_json({"ok": True})
             m = re.fullmatch(r"/api/chat/(.+)/reset", path)
             if m:
                 write_json(os.path.join(paper_dir(safe_id(m.group(1))), "chat.json"), {"messages": []})
@@ -1347,6 +1425,25 @@ class Handler(SimpleHTTPRequestHandler):
         if quote:
             prompt = 'Regarding this passage from the paper%s:\n"""\n%s\n"""\n\n%s' % (
                 (" (page %s)" % body["page"]) if body.get("page") else "", quote, question or "Explain this passage.")
+        history = ""
+        if isinstance(body.get("edit_index"), int):
+            # the reader edited an earlier question: drop it and everything after it, and start a new Claude Code
+            # session that is told what was said before it
+            k = max(0, min(body["edit_index"], len(chat["messages"])))
+            chat["messages"] = chat["messages"][:k]
+            chat["session_id"] = None
+            turns = []
+            for m in chat["messages"]:
+                t = (m.get("text") or "").strip()
+                if m.get("role") == "user" and m.get("quote"):
+                    t = '(about the passage "%s") %s' % (m["quote"][:600], t)
+                turns.append(("Reader: " if m.get("role") == "user" else "You: ") + t[:3000])
+            while turns and sum(len(t) for t in turns) > 15000:
+                turns.pop(0)
+            if turns:
+                history = ("[Earlier in this conversation about the paper, for context:]\n\n" + "\n\n".join(turns)
+                           + "\n\n[The reader now asks:]\n\n")
+        prompt = history + prompt
         mode = "fast" if body.get("mode") == "fast" else "smart"
         model = MODE_MODEL[mode]
         add_dirs, ref_meta = [], []
@@ -1368,30 +1465,50 @@ class Handler(SimpleHTTPRequestHandler):
                           rid, rp.get("title", rid), rd, "paper.txt" if has_txt else "paper.pdf", rid)
         self.sse_start()
         answer, sid = [], chat.get("session_id")
-        tools = []
+        tools, gone, procs = [], False, []
+        def send(ev, data):
+            nonlocal gone
+            if gone:
+                return
+            try:
+                self.sse(ev, data)
+            except (BrokenPipeError, ConnectionResetError):
+                gone = True  # the reader pressed Stop: end Claude Code too
+        def started(proc):
+            procs.append(proc)
+            _chat_procs[pid] = proc
+        events = run_claude_stream(pid, prompt, SYSTEM_CHAT, sid, model, add_dirs, on_start=started)
         try:
-            for kind, val in run_claude_stream(pid, prompt, SYSTEM_CHAT, sid, model, add_dirs):
+            for kind, val in events:
                 if kind == "text":
                     answer.append(val)
-                    self.sse("delta", val)
+                    send("delta", val)
                 elif kind == "tool":
                     tools.append(val)
-                    self.sse("tool", val)
+                    send("tool", val)
                 elif kind == "session":
                     sid = val
                 elif kind == "error":
                     answer.append("\n\n> ⚠️ " + val)
-                    self.sse("error", val)
+                    send("error", val)
                 elif kind == "done":
                     break
+                if gone:
+                    break
         finally:
+            events.close()
+            stopped = gone or bool(procs and procs[0].returncode is not None and procs[0].returncode < 0)
+            if _chat_procs.get(pid) in procs:
+                del _chat_procs[pid]
             if not "".join(answer).strip():
-                answer = ["> ⚠️ No answer came back from Claude Code. Check that `claude auth login` succeeded, then ask again."]
+                answer = ["*Stopped.*" if stopped else
+                          "> ⚠️ No answer came back from Claude Code. Check that `claude auth login` succeeded, then ask again."]
             chat["session_id"] = sid
             chat["messages"].append({"role": "user", "text": question, "quote": quote, "refs": ref_meta, "ts": int(time.time())})
-            chat["messages"].append({"role": "assistant", "text": "".join(answer), "tools": tools, "ts": int(time.time())})
+            chat["messages"].append({"role": "assistant", "text": "".join(answer), "tools": tools, "ts": int(time.time()),
+                                     **({"stopped": True} if stopped else {})})
             write_json(chat_file, chat)
-        self.sse("done", {"session_id": sid})
+        send("done", {"session_id": sid, "stopped": stopped})
 
     def stream_webchat(self, body):
         os.makedirs(WEBCHAT_DIR, exist_ok=True)

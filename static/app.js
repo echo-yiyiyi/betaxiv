@@ -408,8 +408,8 @@ document.addEventListener("click", (e) => {
 });
 
 /* ---------------- SSE over fetch (GET or POST) */
-async function sse(url, body, on) {
-  const res = await fetch(url, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+async function sse(url, body, on, signal) {
+  const res = await fetch(url, { ...(body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}), signal });
   if ((res.headers.get("content-type") || "").includes("application/json")) { on("cached", await res.json()); return; }
   const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = "";
   for (;;) {
@@ -561,16 +561,54 @@ async function renderHome() {
   drawFeed();
 }
 
+// Search: every word of the query must appear (in any order, ignoring case, accents and punctuation; a word may be
+// the start of a longer one, and a long word may have one typo). Title matches rank first.
+const normQ = (s) => (s || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const near = (a, b) => {  // edit distance <= 1
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0, d = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++d > 1) return false;
+    if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+  }
+  return d + (a.length - i) + (b.length - j) <= 1;
+};
+// words people add from memory that a real title often lacks: they help when present, but are not required
+const GENERIC_Q = new Set("paper report technical tech survey study model models approach towards toward new novel using based method a an and the of for in on to with via".split(" "));
+function matchScore(p, words, phrase) {
+  const title = normQ(p.title), tw = title.split(" ");
+  const rest = normQ(p.abstract + " " + p.authors.join(" ") + " " + p.id + " " + (p.folders || []).join(" ") + " " + (p.tags || []).join(" "));
+  const glued = title.replace(/ /g, "");
+  let score = 0;
+  for (const w of words) {
+    if (tw.some((x) => x.startsWith(w)) || (w.length >= 3 && glued.includes(w))) score += 3;
+    else if (w.length >= 5 && tw.some((x) => near(x, w))) score += 2;
+    else if (rest.includes(w)) score += 1;
+    else if (!GENERIC_Q.has(w)) return 0;
+  }
+  return score && score + (title.includes(phrase) ? 3 : 0);
+}
+
 function drawFeed() {
   const forYou = !isLibView() && state.filter === "foryou" && state.rec && !state.rec.cold;
   let list = forYou ? [...state.rec.items] : [...state.papers];
+  if (state.q.trim() && forYou) {  // searching from For You looks through the whole library too
+    const ids = new Set(list.map((p) => p.id));
+    list = list.concat(state.papers.filter((p) => !ids.has(p.id)));
+  }
   if (state.filter === "bookmarks") list = list.filter((p) => p.bookmarked);
   if (state.cat) list = list.filter((p) => p.categories.includes(state.cat));
   if (state.folder) list = list.filter((p) => (p.folders || []).includes(state.folder));
   if (state.status) list = list.filter((p) => p.status === state.status);
   const q = state.q.trim().toLowerCase();
-  if (q) list = list.filter((p) => (p.title + " " + p.abstract + " " + p.authors.join(" ") + " " + p.id).toLowerCase().includes(q));
-  if (isLibView()) {
+  if (q) {
+    const phrase = normQ(q), words = phrase.split(" ").filter(Boolean);
+    const scored = new Map(list.map((p) => [p, matchScore(p, words, phrase)]));
+    list = list.filter((p) => scored.get(p) > 0).sort((a, b) => scored.get(b) - scored.get(a));
+  }
+  if (q) { /* best match first */ }
+  else if (isLibView()) {
     const s = libSort();
     list.sort(s === "title" ? (a, b) => a.title.localeCompare(b.title)
       : s === "published" ? (a, b) => b.published.localeCompare(a.published)
@@ -585,7 +623,8 @@ function drawFeed() {
   const feed = $("#feed"); if (!feed) return;
   if (!list.length) {
     const idm = q.match(ARXIV_RE);
-    feed.innerHTML = `<div class="empty">${idm ? `Not in your library yet — <a href="#/abs/${idm[1]}" style="color:var(--accent)">open ${idm[1]}</a> to sync it.` : state.filter === "bookmarks" ? "No bookmarks yet." : "No papers. Click <b>Sync</b> to pull from arXiv."}</div>`;
+    feed.innerHTML = `<div class="empty">${idm ? `Not in your library yet — <a href="#/abs/${idm[1]}" style="color:var(--accent)">open ${idm[1]}</a> to sync it.` : q ? "Nothing in your library matches." : state.filter === "bookmarks" ? "No bookmarks yet." : "No papers. Click <b>Sync</b> to pull from arXiv."}</div>`;
+    drawArxivResults(new Set());
     return;
   }
   feed.innerHTML = list.map((p) => `
@@ -608,6 +647,7 @@ function drawFeed() {
       </div>
       <div class="thumb" data-thumb="${p.id}">loading…</div>
     </article>`).join("");
+  drawArxivResults(new Set(list.map((p) => p.id)));
   $$(".card").forEach((c) => {
     const id = c.dataset.id;
     c.onclick = (e) => { if (!e.target.closest("button,a")) location.hash = "#/abs/" + id; };
@@ -1572,6 +1612,7 @@ function tabChat() {
       <div class="suggest-grid">${SUGGEST.map(([i, s]) => `<button><span class="si">${i}</span><span>${esc(s)}</span></button>`).join("")}</div>`;
     $$(".suggest-grid button", msgs).forEach((b) => (b.onclick = () => sendChat(b.textContent.slice(1).trim())));
   } else p.chat.messages.forEach((m) => msgs.appendChild(msgEl(m)));
+  if (state.busy) setBusy(true);
   msgs.scrollTop = msgs.scrollHeight;
   drawQuote(); drawRefs();
   const ta = $("#chat-in"), mode = $("#chat-mode");
@@ -1581,9 +1622,50 @@ function tabChat() {
   ta.onkeydown = (e) => {
     const mb = $("#mention");
     if (!mb.classList.contains("hidden") && ["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"].includes(e.key)) return mentionKey(e);
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(ta.value); }
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!state.busy) sendChat(ta.value); }
+    if (e.key === "Escape" && state.busy) { e.preventDefault(); stopChat(); }
   };
-  $("#send").onclick = () => sendChat(ta.value);
+  $("#send").onclick = () => (state.busy ? stopChat() : sendChat(ta.value));
+}
+// while an answer streams, Send becomes Stop (Esc works too); Stop ends Claude Code and keeps what came so far
+function setBusy(on) {
+  state.busy = on;
+  const s = $("#send"); if (!s) return;
+  s.disabled = false; s.classList.toggle("stop", on);
+  s.title = on ? "Stop (Esc)" : "Send"; s.innerHTML = on ? `<span class="stop-sq"></span>` : ICON.send;
+  $(".chat")?.classList.toggle("busy", on);
+}
+function stopChat() {
+  if (!state.chatAbort) return;
+  api.post(`/api/chat/${state.chatAbort.pid}/stop`).catch(() => {});
+  state.chatAbort.ctl.abort();
+}
+// edit a question you asked: it and everything after it are replaced by the new question and its answer
+function editMessage(m, d) {
+  const p = state.paper;
+  if (state.busy || $(".msg-editor", d)) return;
+  const box = document.createElement("div"); box.className = "msg-editor";
+  box.innerHTML = `<textarea rows="3"></textarea><div class="row"><button class="btn ghost" data-x>Cancel</button><button class="btn primary" data-go>Send</button></div>`;
+  const ta = $("textarea", box); ta.value = m.text || "";
+  const was = d.innerHTML; d.innerHTML = ""; d.classList.add("editing"); d.appendChild(box);
+  ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  const cancel = () => { d.classList.remove("editing"); d.innerHTML = was; wireUserMsg(m, d); };
+  const go = () => {
+    const i = p.chat.messages.indexOf(m);
+    if (i < 0 || (!ta.value.trim() && !m.quote)) return;
+    p.chat.messages.splice(i);
+    let el = d; while (el) { const next = el.nextElementSibling; el.remove(); el = next; }
+    sendChat(ta.value, { edit: i, quote: m.quote ? { text: m.quote, page: m.page } : null, refs: m.refs || [] });
+  };
+  $("[data-x]", box).onclick = cancel;
+  $("[data-go]", box).onclick = go;
+  ta.onkeydown = (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); go(); }
+    if (e.key === "Escape") { e.preventDefault(); cancel(); }
+  };
+}
+function wireUserMsg(m, d) {
+  const b = $(".msg-edit", d); if (b) b.onclick = () => editMessage(m, d);
 }
 // "@" mentions pull another paper from your library into the conversation
 state.refs = [];
@@ -1630,44 +1712,60 @@ function msgEl(m) {
   const d = document.createElement("div");
   if (m.role === "user") {
     d.className = "msg user";
-    d.innerHTML = (m.quote ? `<div class="q">“${esc(m.quote)}”</div>` : "") + (m.refs?.length ? `<div class="refs">${m.refs.map((r) => `<span class="ref-chip">📄 ${esc(r.title.slice(0, 40))}</span>`).join("")}</div>` : "") + esc(m.text || "(explain the highlighted passage)");
+    d.innerHTML = (m.quote ? `<div class="q">“${esc(m.quote)}”</div>` : "") + (m.refs?.length ? `<div class="refs">${m.refs.map((r) => `<span class="ref-chip">📄 ${esc(r.title.slice(0, 40))}</span>`).join("")}</div>` : "") + esc(m.text || "(explain the highlighted passage)")
+      + `<button class="msg-edit" title="Edit and ask again">Edit</button>`;
+    wireUserMsg(m, d);
   } else {
     d.className = "msg ai";
     d.innerHTML = `<div class="who"><span class="logo">β</span>betaXiv AI<button class="msg-copy" title="Copy as Markdown" aria-label="Copy as Markdown">${ICON.copy}${ICON.check}</button></div><div class="tools">${(m.tools || []).map((t) => `<span class="tool-pill">⚙ ${esc(t)}</span>`).join("")}</div><div class="body"></div>`;
     renderMD(m.text || "", $(".body", d));
+    if (m.stopped) $(".who", d).insertAdjacentHTML("beforeend", `<span class="stopped-tag">Stopped</span>`);
     $(".msg-copy", d).onclick = (e) => copyText(answerMarkdown(m.text), e.currentTarget);
   }
   return d;
 }
-async function sendChat(text) {
+async function sendChat(text, edit = null) {
   const p = state.paper; text = (text || "").trim();
-  if (state.busy || (!text && !state.quote)) return;
+  if (state.busy || (!text && !(edit ? edit.quote : state.quote))) return;
   if (state.tab !== "chat") showPanel("chat");
   const msgs = $("#msgs");
   if (!p.chat.messages.length) msgs.innerHTML = "";
-  const q = state.quote; state.quote = null; drawQuote();
-  const refs = state.refs; state.refs = []; drawRefs();
-  const um = { role: "user", text, quote: q?.text || "", refs };
+  let q, refs;
+  if (edit) { q = edit.quote; refs = edit.refs; }
+  else { q = state.quote; state.quote = null; drawQuote(); refs = state.refs; state.refs = []; drawRefs(); }
+  const um = { role: "user", text, quote: q?.text || "", page: q?.page, refs };
   msgs.appendChild(msgEl(um));
   const am = { role: "assistant", text: "", tools: [] };
   const el = msgEl(am); msgs.appendChild(el);
   const bodyEl = $(".body", el), toolsEl = $(".tools", el);
   bodyEl.innerHTML = `<div class="status-line"><div class="spinner"></div>Thinking…</div>`;
-  $("#chat-in").value = ""; state.busy = true; $("#send").disabled = true;
+  if (!edit) $("#chat-in").value = "";
+  const ctl = new AbortController(); state.chatAbort = { ctl, pid: p.id };
+  setBusy(true);
   msgs.scrollTop = msgs.scrollHeight;
   try { await ensureTextUploaded(); } catch (e) {}
   let raf = 0;
   const draw = () => { raf = 0; renderMD(am.text, bodyEl); const near = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 120; if (near) msgs.scrollTop = msgs.scrollHeight; };
   try {
-    await sse(`/api/chat/${p.id}`, { message: text, quote: q?.text, page: q?.page, mode: $("#chat-mode")?.value || "smart", refs: refs.map((r) => r.id) }, (ev, data) => {
+    await sse(`/api/chat/${p.id}`, { message: text, quote: q?.text, page: q?.page, mode: $("#chat-mode")?.value || "smart",
+      refs: refs.map((r) => r.id), ...(edit ? { edit_index: edit.edit } : {}) }, (ev, data) => {
       if (ev === "delta") { am.text += data; if (!raf) raf = requestAnimationFrame(draw); }
       else if (ev === "tool") { am.tools.push(data); toolsEl.innerHTML += `<span class="tool-pill">⚙ ${esc(data)}</span>`; }
       else if (ev === "error") { am.text += `\n\n> ⚠️ ${data}`; draw(); }
-    });
-  } catch (e) { am.text += `\n\n> ⚠️ ${e.message}`; }
+      else if (ev === "done" && data?.stopped) am.stopped = true;
+    }, ctl.signal);
+  } catch (e) {
+    if (e.name === "AbortError") am.stopped = true;
+    else am.text += `\n\n> ⚠️ ${e.message}`;
+  }
+  if (am.stopped) {
+    if (!am.text.trim()) am.text = "*Stopped.*";
+    if (!$(".stopped-tag", el)) $(".who", el).insertAdjacentHTML("beforeend", `<span class="stopped-tag">Stopped</span>`);
+  }
   draw();
   p.chat.messages.push(um, am);
-  state.busy = false; const s = $("#send"); if (s) s.disabled = false;
+  if (state.chatAbort?.ctl === ctl) state.chatAbort = null;
+  setBusy(false);
 }
 
 /* ---------------- Discussion (comments) panel */
@@ -1720,14 +1818,53 @@ async function postComment(text, parent) {
 }
 
 /* ================================================================ global UI */
+// Titles you type are also looked up on arXiv (shown under your own papers), so a paper you do not have yet is found
+// by its title. It waits until you pause typing; Enter looks it up at once.
+const arxivSearch = { q: "", items: null, loading: false, error: "" };
+let arxivTimer = 0;
+function wantArxiv(q) { q = q.trim(); return q.length >= 4 && !ARXIV_RE.test(q) && !/^https?:\/\//i.test(q); }
+async function lookUpArxiv(q) {
+  clearTimeout(arxivTimer);
+  q = q.trim(); if (!wantArxiv(q) || (arxivSearch.q === q && (arxivSearch.items || arxivSearch.loading))) return;
+  Object.assign(arxivSearch, { q, items: null, loading: true, error: "" }); drawArxivResults();
+  const r = await api.get("/api/search?q=" + encodeURIComponent(q)).catch(() => ({ error: "arXiv did not answer" }));
+  if (arxivSearch.q !== q) return;  // a newer query took over
+  Object.assign(arxivSearch, { loading: false, items: Array.isArray(r) ? r : [], error: Array.isArray(r) ? "" : r.error || "arXiv search failed" });
+  drawArxivResults();
+}
+let shownIds = new Set();
+function drawArxivResults(localIds) {
+  if (localIds) shownIds = localIds;
+  const feed = $("#feed"); if (!feed) return;
+  let box = $("#arxiv-results");
+  const q = state.q.trim();
+  if (!wantArxiv(q) || arxivSearch.q !== q) { box?.remove(); return; }
+  if (!box) { box = document.createElement("div"); box.id = "arxiv-results"; feed.appendChild(box); }
+  const items = (arxivSearch.items || []).filter((p) => !shownIds.has(p.id));
+  box.innerHTML = `<div class="ax-head">From arXiv</div>` + (arxivSearch.loading ? `<div class="muted ax-note">Searching arXiv for titles like “${esc(q)}”…</div>`
+    : arxivSearch.error ? `<div class="muted ax-note">${esc(arxivSearch.error)}</div>`
+    : !items.length ? `<div class="muted ax-note">${arxivSearch.items?.length ? "Every match is already shown above." : "No arXiv title matches."}</div>`
+    : items.map((p) => `<a class="ax-item" href="#/abs/${p.id}">
+        <div class="ax-title">${esc(p.title)}</div>
+        <div class="muted ax-meta">${esc(authorsShort(p.authors))} · ${fmtDate(p.published)} · ${esc(p.id)}${p.primary ? " · " + esc(p.primary) : ""}</div>
+      </a>`).join(""));
+}
 const search = $("#search");
-search.oninput = () => { state.q = search.value; if (!location.hash.startsWith("#/abs/")) drawFeed(); };
+search.oninput = () => {
+  state.q = search.value;
+  if (!location.hash.startsWith("#/abs/")) drawFeed();
+  clearTimeout(arxivTimer);
+  if (wantArxiv(search.value)) arxivTimer = setTimeout(() => lookUpArxiv(search.value), 700);
+};
 search.onkeydown = (e) => {
   if (e.key !== "Enter") return;
   const m = search.value.match(ARXIV_RE), url = search.value.trim();
   if (m) { location.hash = "#/abs/" + m[1]; search.value = ""; state.q = ""; }
   else if (/^https?:\/\/\S+$/i.test(url)) saveWebPage(url);
-  else if (location.hash.startsWith("#/abs/")) location.hash = "#/";
+  else {
+    if (location.hash.startsWith("#/abs/")) location.hash = "#/";
+    lookUpArxiv(search.value);
+  }
 };
 document.addEventListener("keydown", (e) => {
   if (e.key === "/" && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); search.focus(); }

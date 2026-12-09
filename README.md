@@ -50,6 +50,8 @@ Without building the app, you can also double-click **Start betaXiv.command** in
 
 ### Find and add papers
 - **Search box**: type keywords, or paste an arXiv ID or URL (`2402.00838`, `https://arxiv.org/abs/2402.00838`) to open that paper directly.
+  - Matching is forgiving. Words can come in any order and punctuation does not matter, so `minimax m4` finds *MiniMax-M4: …*. A word may be the start of a longer one, a long title word may have one typo, and words like *technical report* or *paper* may be missing from the title.
+  - Your own papers come first, best title match on top. Under them, **From arXiv** lists arXiv papers whose titles match, so you can find a paper you do not have yet by its title. It looks this up when you pause typing, or at once when you press Enter. Click one to open and sync it.
 - **Web pages**: paste any other URL (a blog post, a project page with no paper) and press Enter. See [Save a web page](#save-a-web-page).
 - **Sync** (top bar): fetch papers from arXiv by ID, URL or search query.
 - **Explore**:
@@ -154,6 +156,8 @@ Click a paper to open the reader.
 - The copy icon on an answer copies it as Markdown. Citations become plain text, e.g. `(p. 7: “…”)` and `§3.2`.
 - Type **@** to bring up to four other papers from your library into the conversation, for example to compare them.
 - Follow-up questions keep context: each paper's chat resumes the same Claude Code session.
+- **Stop**: while an answer is coming, the send button turns into a stop button (or press Esc). It ends Claude Code and keeps what had arrived, marked *Stopped*.
+- **Edit**: hover over one of your questions and click **Edit** to change it and ask again. That question and everything after it are replaced. The new answer still knows the conversation before it.
 
 ### Your library
 **Bookmarks** (top bar) lists everything you saved.
