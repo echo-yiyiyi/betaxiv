@@ -31,6 +31,10 @@
       Upload PDF
     </button>
     <input type="file" id="upload-in" accept="application/pdf,.pdf" multiple hidden>
+    <button class="btn ghost" id="btn-phone" title="Read on your phone, in sync with this Mac">
+      <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm0 2v16h8V4H8Zm3 13h2v2h-2v-2Z"/></svg>
+      Phone
+    </button>
     <a class="btn ghost" href="#/bookmarks" title="Bookmarks"><svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1Zm1 2v12.6l5-2.9 5 2.9V5H7Z"/></svg>Bookmarks</a>
     <div class="avatar" title="You">Y</div>
   </nav>
@@ -52,6 +56,14 @@
       <button class="btn ghost" id="sync-cancel">Cancel</button>
       <button class="btn primary" id="sync-go">Sync</button>
     </div>
+  </div>
+</div>
+
+<div id="phone-modal" class="modal hidden">
+  <div class="modal-card phone-card">
+    <h3>Read on your phone</h3>
+    <div id="phone-body" class="muted">Checking Tailscale…</div>
+    <div class="modal-actions"><span class="muted"></span><button class="btn" data-close>Close</button></div>
   </div>
 </div>
 
@@ -107,6 +119,7 @@
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

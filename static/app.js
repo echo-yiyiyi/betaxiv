@@ -1909,6 +1909,50 @@ $("#upload-in").onchange = (e) => { uploadPDFs(e.target.files); e.target.value =
     uploadPDFs(e.dataTransfer.files);
   });
 }
+/* ---------------- Phone: the same library on your iPhone, through Tailscale */
+async function openPhone(info) {
+  const m = $("#phone-modal"), body = $("#phone-body");
+  m.classList.remove("hidden");
+  info = info || await api.get("/api/mobile").catch(() => null);
+  if (!info || info.error) { body.textContent = "Could not read the phone settings."; return; }
+  const ts = info.tailscale || {};
+  const step = (n, done, html) => `<div class="ph-step ${done ? "done" : ""}"><span class="ph-n">${done ? "✓" : n}</span><div>${html}</div></div>`;
+  let html = `<p class="ph-lead">Your phone opens betaXiv from this Mac through <b>Tailscale</b>, a free private network between your own devices. Nothing is uploaded anywhere: the phone reads and writes this same library, so highlights, notes and chats stay in sync.</p>`;
+  html += step(1, ts.installed && ts.running, ts.installed && ts.running
+    ? `Tailscale is on: this Mac is <code>${esc(ts.dns || ts.ips?.[0] || "")}</code>.`
+    : `Install Tailscale on this Mac and on your iPhone, and sign in to the same account on both: <a href="https://tailscale.com/download" target="_blank" rel="noopener">tailscale.com/download</a>. ${ts.installed ? `(Installed, but ${esc(ts.state || "not running")}: open Tailscale and sign in.)` : ""}`);
+  html += step(2, ts.serving, ts.serving
+    ? `betaXiv is shared on your tailnet. <button class="btn ghost ph-small" id="ph-unserve">Stop sharing</button>`
+    : `Share betaXiv on your tailnet (only your own devices can reach it). <button class="btn primary ph-small" id="ph-serve" ${ts.running ? "" : "disabled"}>Share</button>
+       <div class="muted ph-note">This runs <code>tailscale serve --bg ${info.port}</code>. The first time, Tailscale may ask you to turn on HTTPS for your tailnet; follow the link it shows, then click Share again.</div>`);
+  const url = ts.dns ? `https://${ts.dns}/m/?k=${encodeURIComponent(info.token)}` : "";
+  html += step(3, false, ts.serving && url
+    ? `Scan with the iPhone camera, open the link in Safari, then tap <b>Share → Add to Home Screen</b>.
+       <div class="ph-qr" id="ph-qr"></div>
+       <div class="ph-link"><input readonly value="${esc(url)}"><button class="btn ghost ph-small" id="ph-copy">Copy</button></div>
+       <div class="muted ph-note">The link pairs a device. Treat it like a password. <button class="btn ghost ph-small" id="ph-unpair">Unpair all phones</button></div>`
+    : `Then scan a QR code here with your iPhone.`);
+  html += `<pre class="ph-out hidden" id="ph-out"></pre>`;
+  body.className = ""; body.innerHTML = html;
+  if ($("#ph-qr") && window.qrcode) { const qr = qrcode(0, "M"); qr.addData(url); qr.make(); $("#ph-qr").innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); }
+  const out = (t) => { const o = $("#ph-out"); o.textContent = t; o.classList.toggle("hidden", !t); };
+  const serve = async (on) => {
+    out(on ? "Sharing…" : "Stopping…");
+    const r = await api.post(on ? "/api/mobile/serve" : "/api/mobile/unserve");
+    await openPhone({ ...info, tailscale: r.tailscale || ts });
+    if (!r.ok) out(r.error || r.output || "tailscale serve failed");
+  };
+  $("#ph-serve") && ($("#ph-serve").onclick = () => serve(true));
+  $("#ph-unserve") && ($("#ph-unserve").onclick = () => serve(false));
+  $("#ph-copy") && ($("#ph-copy").onclick = (e) => copyText(url, e.currentTarget));
+  $("#ph-unpair") && ($("#ph-unpair").onclick = async () => {
+    if (!confirm("Unpair all phones? Each one will need to scan the new QR code.")) return;
+    const r = await api.post("/api/mobile/unpair"); openPhone({ ...info, token: r.token });
+  });
+}
+$("#btn-phone").onclick = () => openPhone();
+$("#phone-modal").addEventListener("click", (e) => { if (e.target.id === "phone-modal" || e.target.dataset.close !== undefined) $("#phone-modal").classList.add("hidden"); });
+
 function openSync() { $("#modal").classList.remove("hidden"); $("#sync-status").textContent = ""; $("#sync-ids").focus(); }
 $("#btn-sync").onclick = openSync;
 $("#sync-cancel").onclick = () => $("#modal").classList.add("hidden");

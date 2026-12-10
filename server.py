@@ -12,6 +12,9 @@ Run:  python3 server.py  [--port 8787]
 """
 import difflib
 import hashlib
+import hmac
+import secrets
+import shutil
 import json
 import os
 import re
@@ -904,16 +907,126 @@ class WebViewHandler(SimpleHTTPRequestHandler):
         self.send_error(405)
 
 
+# ----------------------------------------------------------------- phone (Tailscale)
+# The server only listens on this Mac (127.0.0.1). To read on your phone, `tailscale serve` passes requests from
+# your own tailnet to it over HTTPS. Such requests carry another Host name, and are let in only with the pairing
+# token: once from the QR code (?k=...), then from a cookie.
+TOKEN_FILE = os.path.join(DATA, "mobile_token")
+PAIR_COOKIE = "bx_pair"
+
+
+def pair_token(new=False):
+    if not new and os.path.exists(TOKEN_FILE):
+        t = open(TOKEN_FILE).read().strip()
+        if t:
+            return t
+    t = secrets.token_urlsafe(24)
+    os.makedirs(DATA, exist_ok=True)
+    with open(TOKEN_FILE, "w") as f:
+        f.write(t)
+    os.chmod(TOKEN_FILE, 0o600)
+    return t
+
+
+def tailscale_bin():
+    for b in (shutil.which("tailscale"), "/Applications/Tailscale.app/Contents/MacOS/Tailscale"):
+        if b and os.path.exists(b):
+            return b
+    return None
+
+
+def tailscale_info(port):
+    """What the phone setup window needs: is Tailscale here and signed in, and is betaXiv shared on the tailnet."""
+    b = tailscale_bin()
+    if not b:
+        return {"installed": False}
+    def run(*args):
+        try:
+            r = subprocess.run([b, *args], capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
+            return r.returncode, r.stdout, r.stderr
+        except Exception as e:
+            return 1, "", str(e)
+    code, out, err = run("status", "--json")
+    try:
+        st = json.loads(out)
+    except Exception:
+        return {"installed": True, "running": False, "error": (err or out).strip()[:300]}
+    me = st.get("Self") or {}
+    dns = (me.get("DNSName") or "").rstrip(".")
+    info = {"installed": True, "running": st.get("BackendState") == "Running", "state": st.get("BackendState"),
+            "dns": dns, "ips": me.get("TailscaleIPs") or []}
+    code, out, err = run("serve", "status", "--json")
+    serving = False
+    try:
+        cfg = json.loads(out or "{}")
+        serving = any(("127.0.0.1:%d" % port) in json.dumps(v) or ("localhost:%d" % port) in json.dumps(v)
+                      for v in (cfg.get("Web") or {}).values())
+    except Exception:
+        pass
+    info["serving"] = serving
+    return info
+
+
+def tailscale_serve(port, on=True):
+    b = tailscale_bin()
+    if not b:
+        return {"ok": False, "error": "Tailscale is not installed"}
+    args = ["serve", "--bg", str(port)] if on else ["serve", "--https=443", "off"]
+    try:
+        r = subprocess.run([b, *args], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "tailscale serve did not answer. It may be waiting for you to enable HTTPS in the Tailscale admin console."}
+    out = (r.stdout + "\n" + r.stderr).strip()
+    return {"ok": r.returncode == 0, "output": out[-1500:]}
+
+
 # ----------------------------------------------------------------- HTTP
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
+        self._pair_cookie = None
         super().__init__(*a, directory=STATIC, **kw)
 
     def end_headers(self):
         # static app files: always revalidate so edits show up without a hard reload
         if not self.path.startswith("/api/"):
             self.send_header("Cache-Control", "no-cache")
+        if getattr(self, "_pair_cookie", None):
+            self.send_header("Set-Cookie", "%s=%s; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax" % (PAIR_COOKIE, self._pair_cookie))
+            self._pair_cookie = None
         super().end_headers()
+
+    # -- who is asking: the desktop on this Mac, or a paired phone
+    def is_desktop(self):
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
+        return self.client_address[0] in ("127.0.0.1", "::1") and host in ("localhost", "127.0.0.1", "::1")
+
+    def paired(self):
+        c = self.headers.get("Cookie") or ""
+        m = re.search(r"(?:^|;\s*)%s=([\w-]+)" % PAIR_COOKIE, c)
+        return bool(m) and hmac.compare_digest(m.group(1), pair_token())
+
+    def own_origin(self, o):
+        """A POST from the page's own site (the phone app on its Tailscale name)."""
+        return bool(o) and self.paired() and urllib.parse.urlparse(o).netloc == (self.headers.get("Host") or "")
+
+    def gate(self):
+        """True if the request may go on. A phone gets in with ?k=<token> once; that sets a cookie."""
+        if self.is_desktop() or self.paired():
+            return True
+        k = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("k", [""])[0]
+        if k and hmac.compare_digest(k, pair_token()):
+            self._pair_cookie = k
+            return True
+        body = ("<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><title>betaXiv</title>"
+                "<body style='font:16px -apple-system,sans-serif;padding:32px;max-width:520px;margin:auto;color:#27272a'>"
+                "<h2>Pair this device first</h2><p>On your Mac, open betaXiv and click <b>Phone</b> in the top bar. "
+                "Scan the QR code with this phone, or open the link it shows.</p></body>").encode()
+        self.send_response(401)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        return False
 
     def log_message(self, fmt, *args):
         sys.stderr.write("[%s] %s\n" % (time.strftime("%H:%M:%S"), fmt % args))
@@ -946,7 +1059,25 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
         path, q = u.path, urllib.parse.parse_qs(u.query)
+        if not self.gate():
+            return
         try:
+            if path == "/m":
+                self.send_response(302)
+                self.send_header("Location", "/m/" + ("?" + u.query if u.query else ""))
+                self.end_headers()
+                return
+            if path == "/m/manifest.webmanifest":
+                # opened from the home screen, the app starts with the token, so it pairs itself again if needed
+                start = "/m/?k=" + pair_token() if self.paired() or self._pair_cookie else "/m/"
+                return self.send_json({"name": "betaXiv", "short_name": "betaXiv", "start_url": start, "scope": "/m/",
+                                       "display": "standalone", "background_color": "#ffffff", "theme_color": "#ffffff",
+                                       "icons": [{"src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png"}]})
+            if path == "/api/mobile":
+                if not self.is_desktop():
+                    return self.send_json({"error": "only from this Mac"}, 403)
+                return self.send_json({"token": pair_token(), "port": self.server.server_address[1],
+                                       "tailscale": tailscale_info(self.server.server_address[1])})
             if path == "/api/webnotes":
                 o = self.headers.get("Origin")
                 if o and o not in READER_ORIGINS and o not in EXTENSION_ORIGINS:
@@ -1104,6 +1235,8 @@ class Handler(SimpleHTTPRequestHandler):
         return o if o in UPLOAD_ORIGINS else None
 
     def do_OPTIONS(self):
+        if not self.gate():
+            return
         path = urllib.parse.urlparse(self.path).path
         o = self.cors_origin()
         if path != "/api/upload-private" or not o:
@@ -1191,8 +1324,23 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
         o = self.headers.get("Origin")
+        if not self.gate():
+            return
         if o and o in EXTENSION_ORIGINS and path not in EXTENSION_PATHS:
             return self.send_json({"error": "not allowed for the extension"}, 403)
+        if path.startswith("/api/mobile/"):
+            if not self.is_desktop() or (o and o not in READER_ORIGINS):
+                return self.send_json({"error": "only from this Mac"}, 403)
+            port = self.server.server_address[1]
+            if path == "/api/mobile/unpair":
+                pair_token(new=True)
+                return self.send_json({"ok": True, "token": pair_token()})
+            if path in ("/api/mobile/serve", "/api/mobile/unserve"):
+                r = tailscale_serve(port, on=path.endswith("/serve"))
+                r["tailscale"] = tailscale_info(port)
+                return self.send_json(r)
+        if o and self.own_origin(o) and path not in ("/api/upload-private", "/api/upload-pdf"):
+            o = None  # the phone app, on its own site
         if o and o not in READER_ORIGINS and o not in EXTENSION_ORIGINS and path != "/api/upload-private":
             # another site (or a web page shown in the reader) tried to call the API from the browser
             return self.send_json({"error": "cross-origin request refused"}, 403)

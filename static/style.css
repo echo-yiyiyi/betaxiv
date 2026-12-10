@@ -534,3 +534,17 @@ kbd { font: 11px Inter; border: 1px solid var(--border); border-radius: 4px; pad
 .msg-editor textarea:focus { border-color: var(--accent); }
 .msg-editor .row { display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px; }
 .stopped-tag { margin-left: 6px; font-weight: 500; font-size: 11px; color: var(--text-3); border: 1px solid var(--border); border-radius: 5px; padding: 0 5px; }
+
+/* Phone setup */
+.phone-card { max-width: 520px; }
+.ph-lead { margin: 0 0 10px; font-size: 13.5px; color: var(--text-2); line-height: 1.5; }
+.ph-step { display: flex; gap: 10px; padding: 9px 0; border-top: 1px solid var(--border); font-size: 13.5px; line-height: 1.5; }
+.ph-n { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--bg-soft); border: 1px solid var(--border); font-size: 12px; font-weight: 600; }
+.ph-step.done .ph-n { background: #16a34a; border-color: #16a34a; color: #fff; }
+.ph-small { height: 26px; padding: 0 10px; font-size: 12.5px; margin-left: 4px; }
+.ph-note { font-size: 12px; margin-top: 4px; }
+.ph-qr { width: 200px; height: 200px; margin: 10px 0; background: #fff; border-radius: 8px; }
+.ph-qr svg { width: 100%; height: 100%; }
+.ph-link { display: flex; gap: 6px; }
+.ph-link input { flex: 1; font-size: 12px !important; height: 30px !important; }
+.ph-out { white-space: pre-wrap; font-size: 11.5px; background: var(--bg-soft); border-radius: 8px; padding: 8px; max-height: 160px; overflow: auto; margin: 8px 0 0; }

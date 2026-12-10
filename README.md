@@ -167,6 +167,19 @@ Click a paper to open the reader.
 - 📁 on a card opens the same picker later. Ticking a folder for a paper you have not bookmarked bookmarks it too.
 - **＋ New folder** in the sidebar or in the picker creates a folder by name, inline.
 
+### On your phone
+betaXiv has a phone app: a web app you add to the iPhone (or Android) home screen.
+- **What it has:** Explore (For You, Hot, New), Library (folders and statuses), Search (your library and arXiv titles), and each paper's Abstract, PDF, Overview, Chat and Notes.
+- **Reading:** in the PDF, select text to highlight it (4 colours), add a note, translate it or ask about it. Tap a highlight to edit its note. Pinch or use − / + to zoom.
+- **Sync:** the phone reads from and writes to the betaXiv server on your Mac, so it uses the same library, highlights, notes and chats. Nothing is copied, so nothing gets out of sync. Your Mac must be on and betaXiv running.
+
+To set it up, use [Tailscale](https://tailscale.com) (free for personal use). It makes a private network between your own devices, so the phone reaches the Mac from anywhere and nobody else can.
+1. Install Tailscale on the Mac and on the phone, and sign in to the same account on both.
+2. In betaXiv on the Mac, click **Phone** in the top bar, then **Share**. This runs `tailscale serve --bg 8787`. The first time, Tailscale may ask you to turn on HTTPS for your tailnet: follow the link it shows, then click Share again.
+3. Scan the QR code with the phone's camera. In Safari, tap Share → **Add to Home Screen**.
+
+The QR code holds a pairing key. A device without it gets nothing, even inside your tailnet. **Unpair all phones** makes a new key; **Stop sharing** turns `tailscale serve` off.
+
 ### Import a library
 Click **Bookmarks** in the top bar, then **⤓ Import library** at the bottom of the left sidebar (under the folder list). This opens the import dialog.
 
@@ -217,7 +230,7 @@ Everything is under `./data/`, which git ignores:
 
 To back up, copy the folder. To start over, delete it.
 
-The server listens on `127.0.0.1` only, so it is not reachable from other machines. It also refuses API writes sent from any other origin, so a web page you open (in the Web view or in your browser) cannot change your library.
+The server listens on `127.0.0.1` only, so it is not reachable from other machines unless you share it with your own phone through Tailscale (see *On your phone*); a shared device must also present the pairing key, kept in `data/mobile_token`. It also refuses API writes sent from any other origin, so a web page you open (in the Web view or in your browser) cannot change your library.
 
 ## How retrieval and citations work
 
@@ -316,6 +329,7 @@ texsrc.py      Reads section structure from arXiv LaTeX sources
 webpage.py     Saves a web page as a PDF (and a static copy) via headless Chrome (DevTools protocol)
 static/        Front end (index.html, app.js, style.css), no build step; bridge.js is injected
                into live web pages and talks to the reader through postMessage
+static/m/      Phone web app (add to home screen); same API as the desktop reader
 data/          Your local library (created on first run, not in git)
 ```
 
