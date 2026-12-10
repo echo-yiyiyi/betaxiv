@@ -178,6 +178,17 @@ To set it up, use [Tailscale](https://tailscale.com) (free for personal use). It
 2. In betaXiv on the Mac, click **Phone** in the top bar, then **Share**. This runs `tailscale serve --bg 8787`. The first time, Tailscale may ask you to turn on HTTPS for your tailnet: follow the link it shows, then click Share again.
 3. Scan the QR code with the phone's camera. In Safari, tap Share → **Add to Home Screen**.
 
+**If the Mac app cannot sign in** (Sign in does nothing, often on a Mac managed by a school or company, where Tailscale's VPN extension is not allowed), run Tailscale's open-source daemon as yourself in userspace mode instead. It needs no extension and no admin rights, and `./betaxiv.sh start` keeps it running from then on:
+
+```bash
+brew install tailscale
+D="$HOME/Library/Application Support/betaxiv-tailscale"; mkdir -p "$D"
+tmux new -d -s bx-ts "tailscaled --tun=userspace-networking --socket='$D/tailscaled.sock' --statedir='$D'"
+/opt/homebrew/bin/tailscale --socket="$D/tailscaled.sock" up   # open the link it prints to sign in
+```
+
+betaXiv finds this daemon by itself; then use **Phone → Share** as above.
+
 The QR code holds a pairing key. A device without it gets nothing, even inside your tailnet. **Unpair all phones** makes a new key; **Stop sharing** turns `tailscale serve` off.
 
 ### Import a library

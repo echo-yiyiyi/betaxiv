@@ -23,8 +23,17 @@ need() { command -v "$1" >/dev/null 2>&1 || { echo "betaXiv: '$1' not found. $2"
 running() { tmux has-session -t "$SESSION" 2>/dev/null; }
 up() { curl -fsS -o /dev/null "$URL/" 2>/dev/null; }
 
+# Phone access on a Mac that will not run Tailscale's app (see README): keep the userspace tailscaled running.
+TS_DIR="${TAILSCALE_DIR:-$HOME/Library/Application Support/betaxiv-tailscale}"
+ts_start() {
+  [ -f "$TS_DIR/tailscaled.state" ] && command -v tailscaled >/dev/null 2>&1 || return 0
+  tmux has-session -t bx-ts 2>/dev/null && return 0
+  tmux new-session -d -s bx-ts "tailscaled --tun=userspace-networking --socket='$TS_DIR/tailscaled.sock' --statedir='$TS_DIR' >'$TS_DIR/log.txt' 2>&1"
+}
+
 start() {
   need tmux "Install it with: brew install tmux"
+  ts_start
   need python3 "Install Python 3.9 or newer."
   if running; then echo "betaXiv is already running at $URL"; return; fi
   if up; then echo "Something else is already serving $URL. Stop it first, or set BETAXIV_PORT." >&2; exit 1; fi

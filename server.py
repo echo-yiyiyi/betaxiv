@@ -928,10 +928,20 @@ def pair_token(new=False):
     return t
 
 
+# Tailscale's own Mac app needs a VPN extension, which a managed Mac may not allow. The open-source tailscaled can
+# instead run as you, in userspace mode, with its socket here (see the README); then the CLI must be pointed at it.
+TS_USER_SOCKET = os.environ.get("TAILSCALE_SOCKET") or os.path.expanduser("~/Library/Application Support/betaxiv-tailscale/tailscaled.sock")
+
+
 def tailscale_bin():
+    """The tailscale command to run, as a list (with --socket when a userspace tailscaled is running)."""
+    if os.path.exists(TS_USER_SOCKET):  # the open-source CLI (the Mac app's own one ignores --socket)
+        for b in ("/opt/homebrew/bin/tailscale", "/usr/local/opt/tailscale/bin/tailscale", "/home/linuxbrew/.linuxbrew/bin/tailscale"):
+            if os.path.exists(b):
+                return [b, "--socket=" + TS_USER_SOCKET]
     for b in (shutil.which("tailscale"), "/Applications/Tailscale.app/Contents/MacOS/Tailscale"):
         if b and os.path.exists(b):
-            return b
+            return [b]
     return None
 
 
@@ -942,7 +952,7 @@ def tailscale_info(port):
         return {"installed": False}
     def run(*args):
         try:
-            r = subprocess.run([b, *args], capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
+            r = subprocess.run([*b, *args], capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
             return r.returncode, r.stdout, r.stderr
         except Exception as e:
             return 1, "", str(e)
@@ -973,7 +983,7 @@ def tailscale_serve(port, on=True):
         return {"ok": False, "error": "Tailscale is not installed"}
     args = ["serve", "--bg", str(port)] if on else ["serve", "--https=443", "off"]
     try:
-        r = subprocess.run([b, *args], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        r = subprocess.run([*b, *args], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return {"ok": False, "error": "tailscale serve did not answer. It may be waiting for you to enable HTTPS in the Tailscale admin console."}
     out = (r.stdout + "\n" + r.stderr).strip()
