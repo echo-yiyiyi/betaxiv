@@ -37,11 +37,13 @@ If chat answers fail with an auth error, run `claude auth login` once and try ag
 ./betaxiv.sh open      # start if needed, then open the browser
 ```
 
-**Desktop app (macOS).** Run `./betaxiv.sh app` once. It builds **betaXiv.app** in `~/Applications`, puts a shortcut on your Desktop, and you can drag it to the Dock. The app is a small control panel for the server; betaXiv itself stays in your browser:
-- Off: it says *betaXiv is stopped* with a **Start** button.
-- On: it shows the link (`http://localhost:8787`, selectable so you can copy it), with **Open in browser** and **Stop**.
+**Desktop app (macOS).** Run `./betaxiv.sh app` once. It builds **betaXiv.app** in `~/Applications`, puts a shortcut on your Desktop, and you can drag it to the Dock. The app is one panel for the server; betaXiv itself stays in your browser:
+- The server's state (running, stopped, or out of reach) and version, with **Start**, **Restart**, **Stop** and its log.
+- **Read papers** opens `http://localhost:8787` in your browser.
+- Your phone's pairing QR code (see *On your phone*).
 - Closing the panel leaves the server as it is.
 
+It is built with the Swift compiler from the Xcode Command Line Tools (`xcode-select --install`); without it you get a simpler dialog version. The first time, macOS may ask to let betaXiv access the folder this repository is in: allow it, since the app runs `betaxiv.sh` there.
 The app has this folder's path built in, so run `./betaxiv.sh app` again if you move the folder.
 
 Without building the app, you can also double-click **Start betaXiv.command** in Finder (it starts the server and opens the browser) and **Stop betaXiv.command** to stop it. Closing the Terminal window it opens does not stop the server. After a reboot, double-click Start again, or add it to *System Settings → General → Login Items* to start betaXiv every time you log in.
@@ -206,7 +208,7 @@ betaXiv can run on an always-on machine (a Linux workstation, say) so your phone
    BETAXIV_REMOTE_TS=betaxiv       # its Tailscale name: used when ssh cannot reach it directly (off campus, no VPN)
    ```
 
-   betaXiv.app then becomes the laptop's client for that server: opening it connects, shows whether the server is running and which version, and **Read** opens the reading page here. **Server…** starts, restarts, updates (pulls the latest version), shows the log of, or stops the server; **Phone…** pairs your phone. From a terminal: `./betaxiv.sh start` opens the tunnel, and `./betaxiv.sh server-status`, `server-restart`, `server-update` (pull the latest version and restart), `server-logs` and `server-stop`. Your `data/` folder on the laptop is no longer used.
+   betaXiv.app then becomes the laptop's panel for that server: it shows whether the server is running and which version, **Read papers** opens the reading page here, the phone's QR code is right there, and you can start, restart, update (pull the latest version), stop or read the log of the server. From a terminal: `./betaxiv.sh start` opens the tunnel, and `./betaxiv.sh server-status`, `server-start`, `server-restart`, `server-update`, `server-logs` and `server-stop` act on the server. Your `data/` folder on the laptop is no longer used.
 
 ### Import a library
 Click **Bookmarks** in the top bar, then **⤓ Import library** at the bottom of the left sidebar (under the folder list). This opens the import dialog.

@@ -99,13 +99,43 @@ remote_start() {
 # macOS: compile app/betaXiv.applescript into ~/Applications/betaXiv.app (paths are baked in,
 # so run it again if you move this folder) and put a shortcut on the Desktop.
 build_app() {
-  need osacompile "This works on macOS only."
   local dest="$HOME/Applications/betaXiv.app" tmp
   tmp="$(mktemp -d)"
-  sed -e "s|__BETAXIV_SH__|$DIR/betaxiv.sh|" -e "s|__BETAXIV_URL__|$URL|" "$DIR/app/betaXiv.applescript" > "$tmp/s.applescript"
   mkdir -p "$HOME/Applications"
   rm -rf "$dest"
-  osacompile -o "$dest" "$tmp/s.applescript"
+  if command -v swiftc >/dev/null 2>&1 && [ "${BETAXIV_APP:-}" != applescript ]; then
+    # the panel (app/betaXiv.swift): needs the Xcode Command Line Tools (xcode-select --install)
+    mkdir -p "$dest/Contents/MacOS" "$dest/Contents/Resources"
+    swiftc -parse-as-library -O -swift-version 5 -target "$(uname -m)-apple-macos13" \
+      "$DIR/app/betaXiv.swift" -o "$dest/Contents/MacOS/betaXiv" || { echo "Building the app failed." >&2; exit 1; }
+    cat > "$dest/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>betaXiv</string>
+  <key>CFBundleDisplayName</key><string>betaXiv</string>
+  <key>CFBundleIdentifier</key><string>io.github.betaxiv.panel</string>
+  <key>CFBundleExecutable</key><string>betaXiv</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+  <key>BetaxivScript</key><string>$DIR/betaxiv.sh</string>
+  <key>BetaxivURL</key><string>$URL</string>
+</dict></plist>
+PLIST
+    local icns="$dest/Contents/Resources/AppIcon.icns"
+  else
+    # no Swift compiler: a simpler dialog version (app/betaXiv.applescript)
+    need osacompile "This works on macOS only."
+    sed -e "s|__BETAXIV_SH__|$DIR/betaxiv.sh|" -e "s|__BETAXIV_URL__|$URL|" "$DIR/app/betaXiv.applescript" > "$tmp/s.applescript"
+    osacompile -o "$dest" "$tmp/s.applescript"
+    rm -f "$dest/Contents/Resources/Assets.car"  # holds the default icon, which newer macOS prefers
+    plutil -remove CFBundleIconName "$dest/Contents/Info.plist" 2>/dev/null || true
+    local icns="$dest/Contents/Resources/applet.icns"
+  fi
   # icon: app/icon.png (rendered from app/icon.svg) → .icns
   if [ -f "$DIR/app/icon.png" ]; then
     mkdir -p "$tmp/i.iconset"
@@ -113,11 +143,9 @@ build_app() {
       sips -z $s $s "$DIR/app/icon.png" --out "$tmp/i.iconset/icon_${s}x${s}.png" >/dev/null
       sips -z $((s*2)) $((s*2)) "$DIR/app/icon.png" --out "$tmp/i.iconset/icon_${s}x${s}@2x.png" >/dev/null
     done
-    iconutil -c icns "$tmp/i.iconset" -o "$dest/Contents/Resources/applet.icns"
-    rm -f "$dest/Contents/Resources/Assets.car"  # holds the default icon, which newer macOS prefers
-    plutil -remove CFBundleIconName "$dest/Contents/Info.plist" 2>/dev/null || true
+    iconutil -c icns "$tmp/i.iconset" -o "$icns"
   fi
-  codesign --force --sign - "$dest" >/dev/null 2>&1 || true  # re-sign after editing the bundle
+  codesign --force --sign - "$dest" >/dev/null 2>&1 || true  # (re-)sign after editing the bundle
   touch "$dest"
   rm -rf "$tmp"
   osascript -e "tell application \"Finder\" to if not (exists file \"betaXiv\" of desktop) then make alias file to (POSIX file \"$dest\") at desktop with properties {name:\"betaXiv\"}" >/dev/null 2>&1 || true
