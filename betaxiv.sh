@@ -39,8 +39,12 @@ start() {
   if running; then echo "betaXiv is already running at $URL"; return; fi
   if up; then echo "Something else is already serving $URL. Stop it first, or set BETAXIV_PORT." >&2; exit 1; fi
   # Restart the server if it ever exits, so it keeps running until you stop it.
+  # On macOS, keep the Mac from sleeping while betaXiv runs on the charger, so your phone can reach it
+  # (caffeinate -s does nothing on battery; closing the lid still sleeps). BETAXIV_AWAKE=0 turns this off.
+  local awake=""
+  [ "${BETAXIV_AWAKE:-1}" != 0 ] && command -v caffeinate >/dev/null 2>&1 && awake="caffeinate -s"
   tmux new-session -d -s "$SESSION" -c "$DIR" \
-    "export PATH='$PATH'; while true; do python3 -u server.py --port $PORT; echo 'betaXiv exited, restarting in 3 s (./betaxiv.sh stop to stop)'; sleep 3; done"
+    "export PATH='$PATH'; while true; do $awake python3 -u server.py --port $PORT; echo 'betaXiv exited, restarting in 3 s (./betaxiv.sh stop to stop)'; sleep 3; done"
   for _ in $(seq 1 30); do up && break; sleep 0.5; done
   if up; then echo "betaXiv is running at $URL"; else echo "betaXiv did not come up yet; see ./betaxiv.sh logs" >&2; exit 1; fi
 }
