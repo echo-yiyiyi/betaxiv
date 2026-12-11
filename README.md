@@ -206,7 +206,7 @@ betaXiv can run on an always-on machine (a Linux workstation, say) so your phone
    BETAXIV_REMOTE_TS=betaxiv       # its Tailscale name: used when ssh cannot reach it directly (off campus, no VPN)
    ```
 
-   Now `./betaxiv.sh start` (or betaXiv.app) opens the tunnel instead of starting a server; `./betaxiv.sh server-logs` shows the server's output.
+   Now `./betaxiv.sh start` (or betaXiv.app) opens the tunnel instead of starting a server. To manage the server from the laptop, use **More…** in betaXiv.app, or `./betaxiv.sh server-status`, `server-restart`, `server-update` (pull the latest version and restart), `server-logs` and `server-stop`. Your `data/` folder on the laptop is no longer used.
 
 ### Import a library
 Click **Bookmarks** in the top bar, then **⤓ Import library** at the bottom of the left sidebar (under the folder list). This opens the import dialog.

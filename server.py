@@ -1269,7 +1269,7 @@ class Handler(SimpleHTTPRequestHandler):
             if path.startswith("/abs/") or path == "/bookmarks":
                 self.path = "/index.html"
             return super().do_GET()
-        except BrokenPipeError:
+        except (BrokenPipeError, ConnectionResetError):  # the client went away (PDF.js cancels requests)
             pass
         except Exception as e:
             try:
@@ -1601,7 +1601,7 @@ class Handler(SimpleHTTPRequestHandler):
             if m:
                 return self.stream_chat(safe_id(m.group(1)), body)
             return self.send_json({"error": "no route"}, 404)
-        except BrokenPipeError:
+        except (BrokenPipeError, ConnectionResetError):  # the client went away (PDF.js cancels requests)
             pass
         except Exception as e:
             try:

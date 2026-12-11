@@ -9,7 +9,8 @@
 #   ./betaxiv.sh open      start if needed, then open it in your browser
 #   ./betaxiv.sh app       (macOS) build betaXiv.app, a switch you click to start / open / stop it
 #   ./betaxiv.sh phone     (macOS) show the QR code that pairs your phone (see README, "On your phone")
-# With a remote.conf (see below), betaXiv runs on another machine and these open, close and show it from here.
+# With a remote.conf (see below), betaXiv runs on another machine and these open, close and show it from here;
+#   ./betaxiv.sh server-status | server-restart | server-stop | server-update | server-logs   act on that machine.
 # Set BETAXIV_PORT to use another port (default 8787).
 set -euo pipefail
 
@@ -128,7 +129,22 @@ if [ -n "$REMOTE" ]; then
     start|restart) [ "${1}" = restart ] && stop; remote_start; exit ;;
     tunnel) tunnel; exit ;;
     status) if running; then echo "betaXiv is running at $URL (on $REMOTE, through a tunnel)"; else echo "betaXiv is not open here (it runs on $REMOTE)"; fi; exit ;;
-    server-logs) ssh "$REMOTE" "cd ${BETAXIV_REMOTE_DIR:-betaxiv} && ./betaxiv.sh logs"; exit ;;
+    # control betaXiv on the remote machine (ssh straight there, else through Tailscale like the tunnel)
+    server-logs|server-status|server-restart|server-stop|server-update)
+      rcmd="cd ${BETAXIV_REMOTE_DIR:-betaxiv} && "
+      case "$1" in
+        server-logs) rcmd+="./betaxiv.sh logs | tail -60" ;;
+        server-status) rcmd+="./betaxiv.sh status" ;;
+        server-restart) rcmd+="./betaxiv.sh restart" ;;
+        server-stop) rcmd+="./betaxiv.sh stop" ;;
+        server-update) rcmd+="git pull --ff-only && ./betaxiv.sh restart" ;;
+      esac
+      sshopts=(-o BatchMode=yes -o ConnectTimeout=8)
+      ssh "${sshopts[@]}" "$REMOTE" "$rcmd" 2>/dev/null || {
+        ts="$(ts_cli)" && [ -n "${BETAXIV_REMOTE_TS:-}" ] && ssh "${sshopts[@]}" -o "ProxyCommand=$ts nc $BETAXIV_REMOTE_TS 22" "$REMOTE" "$rcmd"; } \
+        || { echo "Could not reach $REMOTE" >&2; exit 1; }
+      if [ "$1" = server-stop ]; then stop >/dev/null; fi  # nothing to open any more
+      exit ;;
   esac
   start() { remote_start; }
 fi
@@ -141,6 +157,7 @@ case "${1:-status}" in
   attach) tmux attach -t "$SESSION" ;;
   open) start; open "$URL" 2>/dev/null || xdg-open "$URL" 2>/dev/null || echo "Open $URL" ;;
   app) build_app ;;
+  where) echo "$REMOTE" ;;  # the machine betaXiv runs on, empty if this one (for the Mac app)
   phone) running || start; osascript -l JavaScript "$DIR/app/phone-qr.js" "$URL" "$DIR/app/icon.png" ;;
-  *) sed -n '2,13p' "$0"; exit 1 ;;
+  *) sed -n '2,14p' "$0"; exit 1 ;;
 esac
