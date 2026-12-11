@@ -26,7 +26,7 @@ const S = { papers: null, folders: [], rec: null, feed: localStorage.feed || "fo
 
 let toastT;
 function toast(msg, ms = 2400) {
-  const t = $("#toast"); t.textContent = msg; t.classList.remove("hidden");
+  const t = $("#toast"); t.textContent = msg; t.classList.remove("hidden"); t.onclick = null;
   clearTimeout(toastT); if (ms) toastT = setTimeout(() => t.classList.add("hidden"), ms);
 }
 const view = $("#view"), top_ = $("#top");
@@ -222,6 +222,7 @@ const TABS = [["abs", "Abstract"], ["pdf", "Paper"], ["blog", "Overview"], ["cha
 function leavePaper() {
   if (!S.paper) return;
   document.body.classList.remove("paper");
+  savePosition(true);
   S.paper = null; S.panes = {}; S.r?.io?.disconnect(); S.r = null; S.quote = null; S.editIdx = null; clearSel();
 }
 async function openPaper(id, tab) {
@@ -275,7 +276,7 @@ function paneAbs(el) {
     <h2>${esc(p.title)}</h2>
     <div class="au">${esc((p.authors || []).join(", "))}</div>
     <div class="meta">${p.primary ? `<span class="tag prim">${esc(p.primary)}</span>` : ""}<span>${fmtDate(p.published)}</span><span>· ${p.local ? "Your upload" : "arXiv:" + esc(p.id)}</span>${p.status ? `<span class="tag">${STATUS[p.status]}</span>` : ""}</div>
-    <div class="acts"><button class="big primary" data-go="pdf">Read</button><button class="big" data-go="blog">Overview</button><button class="big" data-go="chat">Ask AI</button></div>
+    <div class="acts"><button class="big primary" data-go="pdf">${resumable(p) ? `Continue · p.${p.position.page}` : "Read"}</button><button class="big" data-go="blog">Overview</button><button class="big" data-go="chat">Ask AI</button></div>
     <div class="abs">${esc(p.abstract || "")}</div>
     ${(p.folders || []).length ? `<div class="fchips">${p.folders.map((f) => `<span class="fchip">📁 ${esc(f)}</span>`).join("")}</div>` : ""}
     ${p.local ? "" : `<p style="margin-top:22px"><a href="https://arxiv.org/abs/${esc(p.id)}" target="_blank" rel="noopener">View on arXiv ↗</a></p>`}
@@ -302,11 +303,22 @@ async function paneReader(el) {
   const reader = $(".reader", el), pages = $(".pages", el);
   S.r = { el, reader, pages, doc, unit, zoom: 1, scale: 1, io: null };
   layout(1);
-  reader.addEventListener("scroll", () => { requestAnimationFrame(updatePageNum); }, { passive: true });
+  reader.addEventListener("scroll", () => { requestAnimationFrame(updatePageNum); savePositionSoon(); }, { passive: true });
   $$("[data-z]", el).forEach((b) => (b.onclick = () => setZoom(S.r.zoom * (b.dataset.z > 0 ? 1.35 : 1 / 1.35))));
+  // tap the page number to type one (with the number pad); Done or Return jumps there
   $("#pg").onclick = () => {
-    const n = parseInt(prompt(`Go to page (1–${doc.numPages})`, curPage()), 10);
-    if (n >= 1 && n <= doc.numPages) scrollToPage(n);
+    const b = $("#pg"), i = document.createElement("input");
+    Object.assign(i, { type: "number", inputMode: "numeric", pattern: "[0-9]*", min: 1, max: doc.numPages, value: curPage(), className: "pgin" });
+    i.setAttribute("aria-label", `Go to page (1–${doc.numPages})`);
+    const of = document.createElement("span"); of.className = "pgof"; of.textContent = `/ ${doc.numPages}`;
+    b.hidden = true; b.after(i, of); i.focus(); i.select();
+    let go = true;
+    i.onkeydown = (e) => { if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); go = e.key === "Enter"; i.blur(); } };
+    i.onblur = () => {
+      const n = parseInt(i.value, 10);
+      i.remove(); of.remove(); b.hidden = false; updatePageNum();
+      if (go && n >= 1 && n <= doc.numPages) scrollToPage(n);
+    };
   };
   // pinch to zoom (iOS gesture events): scale the pages while pinching, then lay them out sharp at the new size
   let g = null;
@@ -314,7 +326,39 @@ async function paneReader(el) {
   reader.addEventListener("gesturechange", (e) => { if (!g) return; e.preventDefault(); pages.style.transform = `scale(${Math.max(.5, Math.min(4, e.scale))})`; });
   reader.addEventListener("gestureend", (e) => { if (!g) return; e.preventDefault(); pages.style.transform = ""; setZoom(g.z * e.scale, g.page); g = null; });
   wireSelection(reader);
-  if (S.pendingJump) { const j = S.pendingJump; S.pendingJump = null; jumpTo(j.page, j.q, j.aid); }
+  if (S.pendingJump) { const j = S.pendingJump; S.pendingJump = null; jumpTo(j.page, j.q, j.aid); } else resumeReading();
+}
+
+/* Where you left off: kept on the server, so the phone and the Mac pick up from the same place. */
+const resumable = (p) => !!p?.position && (p.position.page > 1 || p.position.frac > 0.05);
+function readingPosition() {
+  const r = S.r; if (!r) return null;
+  const y = r.reader.scrollTop + 8; let at = null;
+  for (const pg of r.pages.children) { if (pg.offsetTop <= y) at = pg; else break; }
+  if (!at || !at.dataset.n) return null;
+  return { page: +at.dataset.n, frac: Math.max(0, Math.min(1, (y - at.offsetTop) / at.offsetHeight)) };
+}
+let posT = null;
+function savePosition(beacon) {
+  clearTimeout(posT);
+  const p = S.paper, pos = readingPosition(); if (!p || !pos || S.resuming) return;
+  const last = p.position;
+  if (last && last.page === pos.page && Math.abs(last.frac - pos.frac) < 0.02) return;
+  p.position = pos;
+  fetch(`/api/paper/${encodeURIComponent(p.id)}/position`, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(pos), keepalive: !!beacon }).catch(() => {});
+}
+function savePositionSoon() { if (S.resuming) return; clearTimeout(posT); posT = setTimeout(savePosition, 1500); }
+document.addEventListener("visibilitychange", () => { if (document.hidden) savePosition(true); });
+addEventListener("pagehide", () => savePosition(true));
+function resumeReading() {
+  const r = S.r, pos = S.paper?.position; if (!r || !resumable(S.paper)) return;
+  const pg = $(`.page[data-n="${pos.page}"]`, r.pages); if (!pg) return;
+  S.resuming = true;  // the jump itself is not a new position
+  r.reader.scrollTop = pg.offsetTop + pos.frac * pg.offsetHeight - 8;
+  setTimeout(() => (S.resuming = false), 400);
+  toast(`Resumed at page ${pos.page} · tap here to start over`, 5000);
+  $("#toast").onclick = () => { $("#toast").classList.add("hidden"); scrollToPage(1, true); };
 }
 function layout(zoom, keepPage) {
   const r = S.r, { reader, pages, doc, unit } = r;

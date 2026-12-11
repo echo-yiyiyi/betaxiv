@@ -129,6 +129,10 @@ body.paper #tabbar { display: none; }
 .rtools button { height: 36px; min-width: 36px; padding: 0 9px; border: 0; background: none; border-radius: 10px; font-size: 14px; font-weight: 600; color: var(--text); }
 .rtools button:active { background: var(--bg-soft); }
 .rtools .pg { font-variant-numeric: tabular-nums; color: var(--text-2); }
+.rtools .pgin { width: 3.4em; height: 30px; margin: 0 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg);
+  color: var(--text); font-family: inherit; font-size: 16px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; outline: none; -moz-appearance: textfield; }
+.rtools .pgin::-webkit-inner-spin-button, .rtools .pgin::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.rtools .pgof { margin-right: 6px; font-size: 14px; font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; }
 
 /* selection bar (above the reader tools) */
 #selbar { position: fixed; left: 8px; right: 8px; bottom: calc(64px + var(--safe-b)); z-index: 30; display: flex; align-items: center; gap: 2px; padding: 6px;

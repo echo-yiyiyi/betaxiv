@@ -1191,6 +1191,7 @@ class Handler(SimpleHTTPRequestHandler):
                 p["comments"] = read_json(os.path.join(d, "comments.json"), [])
                 p["chat"] = read_json(os.path.join(d, "chat.json"), {"messages": []})
                 p["annotations"] = read_json(os.path.join(d, "annotations.json"), [])
+                p["position"] = read_json(os.path.join(d, "position.json"), None)  # where you left off reading
                 p["has_text"] = os.path.exists(os.path.join(d, "paper.txt"))
                 nf = os.path.join(d, "notes.md")
                 p["notes_text"] = open(nf).read() if os.path.exists(nf) else ""
@@ -1538,6 +1539,18 @@ class Handler(SimpleHTTPRequestHandler):
                         anns = [a for a in anns if a["id"] != body.get("id")]
                     write_json(f, anns)
                 return self.send_json(anns)
+            m = re.fullmatch(r"/api/paper/(.+)/position", path)
+            if m:  # where you left off reading, on any device: page, and how far down it (0–1)
+                pid = safe_id(m.group(1))
+                try:
+                    pos = {"page": max(1, int(body.get("page") or 1)),
+                           "frac": round(min(1.0, max(0.0, float(body.get("frac") or 0))), 4), "t": int(time.time())}
+                except (TypeError, ValueError):
+                    return self.send_json({"error": "bad position"}, 400)
+                f = os.path.join(paper_dir(pid), "position.json")
+                write_json(f + ".tmp", pos)
+                os.replace(f + ".tmp", f)
+                return self.send_json(pos)
             m = re.fullmatch(r"/api/paper/(.+)/(like|bookmark)", path)
             if m:
                 pid, act = safe_id(m.group(1)), m.group(2)

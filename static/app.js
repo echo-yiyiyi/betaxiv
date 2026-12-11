@@ -947,13 +947,44 @@ async function loadPDF(id) {
     doc.paperId = id; state.pdf = doc;
   } catch (e) { box.innerHTML = `<div class="empty" style="margin:40px">Could not load PDF: ${esc(e.message)}</div>`; return; }
   await layoutPages();
+  resumeReading(id);
   ensureTextUploaded().then(() => { verifyCites($("#tab") || document); if (state.view === "abstract") renderAbstractView(); });
-  box.onscroll = () => { const n = curPage(); const i = $("#pgin"); if (i && document.activeElement !== i) i.value = n; };
+  box.onscroll = () => { const n = curPage(); const i = $("#pgin"); if (i && document.activeElement !== i) i.value = n; savePositionSoon(); };
   let w = box.clientWidth, t;
   new ResizeObserver(() => {
     if (!state.fit || Math.abs(box.clientWidth - w) < 24 || !box.clientWidth) return;
     w = box.clientWidth; clearTimeout(t); t = setTimeout(layoutPages, 200);
   }).observe(box);
+}
+/* Where you left off: kept on the server, so the Mac and the phone pick up from the same place. */
+function readingPosition() {
+  const box = $("#pdf"); if (!box || !state.pdf) return null;
+  const y = box.scrollTop + 12; let at = null;
+  for (const pg of $$(".page", box)) { if (pageTop(pg) <= y) at = pg; else break; }
+  if (!at) return null;
+  return { page: +at.dataset.n, frac: Math.max(0, Math.min(1, (y - pageTop(at)) / at.offsetHeight)) };
+}
+function savePosition(beacon) {
+  const id = state.pdf?.paperId, pos = readingPosition(); if (!id || !pos) return;
+  const last = state.savedPos;
+  if (last && last.id === id && last.page === pos.page && Math.abs(last.frac - pos.frac) < 0.02) return;
+  state.savedPos = { id, ...pos };
+  fetch(`/api/paper/${id}/position`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(pos), keepalive: !!beacon }).catch(() => {});
+}
+function savePositionSoon() { if (state.resuming) return; clearTimeout(state.posT); state.posT = setTimeout(savePosition, 1500); }
+addEventListener("pagehide", () => savePosition(true));
+document.addEventListener("visibilitychange", () => { if (document.hidden) savePosition(true); });
+function resumeReading(id) {
+  const p = state.paper, pos = p?.id === id && p.position, box = $("#pdf");
+  state.savedPos = pos ? { id, page: pos.page, frac: pos.frac } : null;
+  if (!pos || !box || (pos.page <= 1 && pos.frac < 0.05)) return;
+  const pg = $(`.page[data-n="${pos.page}"]`); if (!pg) return;
+  state.resuming = true;  // the jump itself is not a new position
+  box.scrollTop = pageTop(pg) + pos.frac * pg.offsetHeight - 12;
+  setTimeout(() => (state.resuming = false), 300);
+  state.backTop = 0;
+  const jb = $("#jump-back"); jb.textContent = `↑ Back to the beginning (resumed at page ${pos.page})`; jb.classList.remove("hidden");
+  clearTimeout(jb._t); jb._t = setTimeout(() => jb.classList.add("hidden"), 7000);
 }
 function curPage() {
   const box = $("#pdf"); if (!box) return 1;
@@ -1051,7 +1082,7 @@ async function goToDest(dest) {
     const pageEl = $(`.page[data-n="${n}"]`); if (!pageEl) return;
     state.backTop = box.scrollTop;
     box.scrollTo({ top: pageEl.offsetTop + Math.max(0, vy) - 60, behavior: "smooth" });
-    const jb = $("#jump-back"); jb.classList.remove("hidden");
+    const jb = $("#jump-back"); jb.textContent = "↩ Back to where you were"; jb.classList.remove("hidden");
     clearTimeout(jb._t); jb._t = setTimeout(() => jb.classList.add("hidden"), 9000);
   } catch (e) {}
 }
