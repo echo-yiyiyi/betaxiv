@@ -1208,11 +1208,29 @@ class Handler(SimpleHTTPRequestHandler):
                     self.send_header("ETag", etag)
                     self.end_headers()
                     return
+                # byte ranges let PDF.js show the first pages before the whole file arrives (slow links, phones)
+                size, start, end = st.st_size, 0, st.st_size - 1
+                rm = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", "").strip())
+                partial = bool(rm and (rm.group(1) or rm.group(2)) and self.headers.get("If-Range", etag) == etag)
+                if partial:
+                    if rm.group(1):
+                        start, end = int(rm.group(1)), min(int(rm.group(2) or size - 1), size - 1)
+                    else:
+                        start = max(0, size - int(rm.group(2)))
+                    if start > end:
+                        self.send_response(416)
+                        self.send_header("Content-Range", "bytes */%d" % size)
+                        self.end_headers()
+                        return
                 with open(pdf, "rb") as f:
-                    data = f.read()
-                self.send_response(200)
+                    f.seek(start)
+                    data = f.read(end - start + 1)
+                self.send_response(206 if partial else 200)
                 self.send_header("Content-Type", "application/pdf")
                 self.send_header("Content-Length", str(len(data)))
+                self.send_header("Accept-Ranges", "bytes")
+                if partial:
+                    self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
                 self.send_header("Cache-Control", "no-cache")
                 self.send_header("ETag", etag)
                 self.end_headers()

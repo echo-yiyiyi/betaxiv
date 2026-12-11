@@ -287,7 +287,8 @@ function paneAbs(el) {
 async function pdfDoc() {
   const p = S.paper;
   if (S.pdf?.pid === p.id) return S.pdf.doc;
-  const doc = await pdfjsLib.getDocument(`/api/pdf/${encodeURIComponent(p.id)}`).promise;
+  // fetch only the parts of the file the pages on screen need (whole PDFs are slow over a relayed connection)
+  const doc = await pdfjsLib.getDocument({ url: `/api/pdf/${encodeURIComponent(p.id)}`, disableAutoFetch: true, disableStream: true, rangeChunkSize: 262144 }).promise;
   if (S.paper !== p) throw new Error("left");
   S.pdf = { pid: p.id, doc, texts: null };
   return doc;
