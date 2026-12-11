@@ -48,8 +48,11 @@ claude_signin() {
   echo "1) Sign in: open the link below on any computer, approve, and paste the code back here."
   echo "2) Then paste the token it prints (starts with sk-ant-oat) when asked. Nothing is shown as you paste."
   echo
-  claude setup-token || exit 1
+  claude setup-token || true  # quitting it with Ctrl-C after it printed the token is fine
   echo
+  claude_save
+}
+claude_save() {
   local t
   read -rsp "Paste the token here, then press Return: " t; echo
   t="$(printf %s "$t" | tr -d '[:space:]')"
@@ -177,6 +180,7 @@ if [ -n "$REMOTE" ]; then
     start|restart) [ "${1}" = restart ] && stop; remote_start; exit ;;
     tunnel) tunnel; exit ;;
     server-signin) exec ssh -t "$REMOTE" "cd ${BETAXIV_REMOTE_DIR:-betaxiv} && ./betaxiv.sh claude-signin" ;;
+    server-save-token) exec ssh -t "$REMOTE" "cd ${BETAXIV_REMOTE_DIR:-betaxiv} && ./betaxiv.sh claude-save" ;;
     status) if running; then echo "betaXiv is running at $URL (on $REMOTE, through a tunnel)"; else echo "betaXiv is not open here (it runs on $REMOTE)"; fi; exit ;;
     # control betaXiv on the remote machine (ssh straight there, else through Tailscale like the tunnel)
     server-logs|server-status|server-start|server-restart|server-stop|server-update)
@@ -209,7 +213,8 @@ case "${1:-status}" in
   open) start; open "$URL" 2>/dev/null || xdg-open "$URL" 2>/dev/null || echo "Open $URL" ;;
   app) build_app ;;
   where) echo "$REMOTE" ;;
-  claude-signin) claude_signin ;;  # the machine betaXiv runs on, empty if this one (for the Mac app)
+  claude-signin) claude_signin ;;
+  claude-save) claude_save ;;  # only the paste-and-save step  # the machine betaXiv runs on, empty if this one (for the Mac app)
   phone) running || start; osascript -l JavaScript "$DIR/app/phone-qr.js" "$URL" "$DIR/app/icon.png" ;;
   *) sed -n '2,15p' "$0"; exit 1 ;;
 esac
