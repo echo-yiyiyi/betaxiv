@@ -103,10 +103,17 @@ body.paper #tabbar { display: none; }
 .page { position: relative; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .12); flex: none; }
 .page canvas { display: block; }
 .page .pnum { position: absolute; inset: 0; display: grid; place-items: center; color: #b5b5bd; font-size: 13px; }
+/* selection is our own (m.js), so the system's is off here: no iOS menu over the toolbar */
+.page { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .textLayer { position: absolute; inset: 0; overflow: hidden; line-height: 1; text-align: initial; forced-color-adjust: none; transform-origin: 0 0; z-index: 2;
-  -webkit-user-select: text; user-select: text; }
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .textLayer span, .textLayer br { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
-.textLayer ::selection { background: rgba(22, 112, 166, .28); }
+.tsel { position: absolute; z-index: 1; background: rgba(22, 112, 166, .35); border-radius: 2px; pointer-events: none; }
+.thandle { position: absolute; z-index: 5; width: 30px; margin-left: -15px; touch-action: none; }
+.thandle::before { content: ""; position: absolute; left: 14px; top: 0; bottom: 0; width: 2px; background: #1670a6; }
+.thandle::after { content: ""; position: absolute; left: 7px; width: 16px; height: 16px; border-radius: 50%; background: #1670a6; }
+.thandle.a::after { top: -14px; }
+.thandle.b::after { bottom: -14px; }
 .textLayer .endOfContent { display: block; position: absolute; inset: 100% 0 0; z-index: -1; user-select: none; }
 .textLayer span.flash { background: rgba(255, 196, 0, .55); border-radius: 2px; }
 .hl { position: absolute; z-index: 1; mix-blend-mode: multiply; border-radius: 2px; pointer-events: none; opacity: .5; }

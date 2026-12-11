@@ -222,7 +222,7 @@ const TABS = [["abs", "Abstract"], ["pdf", "Paper"], ["blog", "Overview"], ["cha
 function leavePaper() {
   if (!S.paper) return;
   document.body.classList.remove("paper");
-  S.paper = null; S.panes = {}; S.r?.io?.disconnect(); S.r = null; S.quote = null; S.editIdx = null; hideSelbar();
+  S.paper = null; S.panes = {}; S.r?.io?.disconnect(); S.r = null; S.quote = null; S.editIdx = null; clearSel();
 }
 async function openPaper(id, tab) {
   document.body.classList.add("paper");
@@ -261,7 +261,7 @@ function showTab(tab, fromRoute) {
   if (!fromRoute) history.replaceState(null, "", `#/p/${encodeURIComponent(S.paper.id)}/${tab}`);
   $$(".ptabs [data-t]").forEach((b) => b.classList.toggle("on", b.dataset.t === tab));
   $(".ptabs [data-t].on")?.scrollIntoView({ inline: "nearest", block: "nearest" });
-  if (tab !== "pdf") hideSelbar();
+  if (tab !== "pdf") clearSel();
   for (const [k, el] of Object.entries(S.panes)) el.classList.toggle("hidden", k !== tab);
   if (!S.panes[tab]) {
     const el = document.createElement("div"); el.className = "pane"; view.appendChild(el); S.panes[tab] = el;
@@ -313,7 +313,7 @@ async function paneReader(el) {
   reader.addEventListener("gesturestart", (e) => { e.preventDefault(); g = { z: S.r.zoom, page: curPage() }; pages.style.transformOrigin = `${e.clientX ?? reader.clientWidth / 2}px ${reader.scrollTop + reader.clientHeight / 2}px`; });
   reader.addEventListener("gesturechange", (e) => { if (!g) return; e.preventDefault(); pages.style.transform = `scale(${Math.max(.5, Math.min(4, e.scale))})`; });
   reader.addEventListener("gestureend", (e) => { if (!g) return; e.preventDefault(); pages.style.transform = ""; setZoom(g.z * e.scale, g.page); g = null; });
-  reader.addEventListener("click", onReaderTap);
+  wireSelection(reader);
   if (S.pendingJump) { const j = S.pendingJump; S.pendingJump = null; jumpTo(j.page, j.q, j.aid); }
 }
 function layout(zoom, keepPage) {
@@ -321,7 +321,7 @@ function layout(zoom, keepPage) {
   const page = keepPage || (r.pages.children.length > 1 ? curPage() : 1);
   r.zoom = zoom; r.scale = ((reader.clientWidth - 16) * zoom) / unit.width;
   const w = unit.width * r.scale, h = unit.height * r.scale;
-  r.io?.disconnect();
+  r.io?.disconnect(); clearSel();
   pages.innerHTML = Array.from({ length: doc.numPages }, (_, i) => `<div class="page" data-n="${i + 1}" style="width:${w}px;height:${h}px"><div class="pnum">${i + 1}</div></div>`).join("");
   r.io = new IntersectionObserver((ents) => ents.forEach((en) => { if (en.isIntersecting) renderPage(en.target); }), { root: reader, rootMargin: "900px 0px" });
   $$(".page", pages).forEach((p) => r.io.observe(p));
@@ -363,6 +363,7 @@ async function renderPage(el) {
   await page.render({ canvasContext: c.getContext("2d"), viewport: vp, transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : null }).promise;
   if (S.r !== r || r.scale !== scale || !el.isConnected) return;
   el.style.width = vp.width + "px"; el.style.height = vp.height + "px";
+  if (S.tsel?.pageEl === el) clearSel();
   el.innerHTML = ""; el.appendChild(c);
   const tl = document.createElement("div"); tl.className = "textLayer";
   tl.style.width = vp.width + "px"; tl.style.height = vp.height + "px"; tl.style.setProperty("--scale-factor", vp.scale);
@@ -392,14 +393,6 @@ function drawHighlights(el) {
   }
 }
 function redrawHighlights() { if (S.r) $$(".page[data-st]", S.r.pages).forEach(drawHighlights); }
-// tap a highlight to see its note (the text layer lies on top, so this looks at where you tapped)
-function onReaderTap(e) {
-  if (getSelection()?.toString().trim()) return;
-  const pg = e.target.closest(".page"); if (!pg) return;
-  const b = pg.getBoundingClientRect(), x = (e.clientX - b.left) / b.width, y = (e.clientY - b.top) / b.height, pad = 0.006;
-  const a = (S.paper.annotations || []).find((a) => a.page === +pg.dataset.n && (a.rects || []).some(([rx, ry, rw, rh]) => x >= rx - pad && x <= rx + rw + pad && y >= ry - pad && y <= ry + rh + pad));
-  if (a) annotationSheet(a);
-}
 async function jumpTo(page, q, aid) {
   if (S.tab !== "pdf") showTab("pdf");
   if (!S.r) { S.pendingJump = { page, q, aid }; return; }
@@ -429,30 +422,157 @@ async function markQuote(page, q) {
   }
 }
 
-/* ---------------- selecting text: highlight, note, translate, ask */
-function selectionRects(pageEl) {
-  const sel = getSelection(); if (!sel.rangeCount) return [];
+/* ---------------- selecting text: our own selection, not iOS's (its menu covers the toolbar, and in a PDF text
+   layer its long press often grabs a whole line or nothing). Tap a word to select it, drag the handles to change
+   the selection, or long-press and drag. A position is {si, off}: a character in the page's text-layer spans. */
+const WORDCH = /[\p{L}\p{N}_'’]/u;
+const tlSpans = (pageEl) => $$(".textLayer span", pageEl).filter((s) => s.firstChild?.nodeType === 3 && s.firstChild.length);
+const cmpPos = (p, q) => p.si - q.si || p.off - q.off;
+function charBox(node, i) { const r = document.createRange(); r.setStart(node, i); r.setEnd(node, i + 1); return r.getBoundingClientRect(); }
+// the character under (x, y) on a page; loose: the nearest one, for dragging past the end of a line
+function hitChar(pageEl, x, y, loose) {
+  if (!$(".textLayer[data-ready]", pageEl)) return null;
+  const spans = tlSpans(pageEl); let best = -1, bd = loose ? 1e9 : 12;
+  spans.forEach((sp, si) => {
+    const r = sp.getBoundingClientRect();
+    const dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0, dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
+    const d = dy * 3 + dx;  // stay on the line you touched
+    if (d < bd) { bd = d; best = si; }
+  });
+  if (best < 0) return null;
+  const t = spans[best].firstChild; let off = 0, bdx = Infinity;
+  for (let i = 0; i < t.length; i++) {
+    const r = charBox(t, i), dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
+    if (dx < bdx) { bdx = dx; off = i; if (!dx) break; }
+  }
+  return { si: best, off };
+}
+function wordAround(pageEl, h) {
+  const t = tlSpans(pageEl)[h.si].textContent; let s = h.off, e = h.off;
+  // a hyphen between letters joins a word (Mixture-of-Experts, 1M-token)
+  const inWord = (i) => WORDCH.test(t[i] || "") || (/[-‐]/.test(t[i] || "") && WORDCH.test(t[i - 1] || "") && WORDCH.test(t[i + 1] || ""));
+  if (inWord(s)) { while (s > 0 && inWord(s - 1)) s--; while (e < t.length - 1 && inWord(e + 1)) e++; }
+  return { a: { si: h.si, off: s }, b: { si: h.si, off: e } };
+}
+function selectionRects(pageEl, range) {
   const pr = pageEl.getBoundingClientRect();
-  const rects = [...sel.getRangeAt(0).getClientRects()]
+  const rects = [...range.getClientRects()]
     .filter((r) => r.width > 1 && r.height > 1 && r.right > pr.left && r.left < pr.right && r.bottom > pr.top && r.top < pr.bottom)
     .map((r) => [(r.left - pr.left) / pr.width, (r.top - pr.top) / pr.height, r.width / pr.width, r.height / pr.height]);
   return rects.filter((a, i) => !rects.some((b, j) => j !== i && b[0] <= a[0] && b[1] <= a[1] && b[0] + b[2] >= a[0] + a[2] && b[1] + b[3] >= a[1] + a[3] && (j < i || b[2] * b[3] > a[2] * a[3])));
 }
-let selT = 0;
-document.addEventListener("selectionchange", () => {
-  clearTimeout(selT);
-  selT = setTimeout(() => {
-    const sel = getSelection(), text = sel?.toString().replace(/\s+/g, " ").trim();
-    const node = sel?.anchorNode, pageEl = (node?.nodeType === 1 ? node : node?.parentElement)?.closest?.(".page");
-    if (!text || !pageEl || S.tab !== "pdf") { if (!S.selBusy) hideSelbar(); return; }
-    // the words around it, so a single word is translated in its sense here
-    const tl = $(".textLayer", pageEl), all = tl ? $$("span", tl).map((s) => s.textContent).join(" ").replace(/\s+/g, " ") : "";
-    const k = all.indexOf(text);
-    S.sel = { text: text.slice(0, 1500), page: +pageEl.dataset.n, rects: selectionRects(pageEl),
-      ctx: k < 0 ? "" : all.slice(Math.max(0, k - 300), k + text.length + 300) };
-    showSelbar();
-  }, 250);
-});
+function setSel(pageEl, p, q) {
+  const [a, b] = cmpPos(p, q) <= 0 ? [p, q] : [q, p];
+  const spans = tlSpans(pageEl); if (!spans[a.si] || !spans[b.si]) return;
+  const range = document.createRange();
+  range.setStart(spans[a.si].firstChild, a.off); range.setEnd(spans[b.si].firstChild, b.off + 1);
+  let text = "";
+  for (let i = a.si; i <= b.si; i++) {
+    const t = spans[i].textContent, piece = t.slice(i === a.si ? a.off : 0, i === b.si ? b.off + 1 : t.length);
+    if (text && !/\s$/.test(text) && !/^\s/.test(piece)) text += " ";
+    text += piece;
+  }
+  text = text.replace(/\s+/g, " ").trim(); if (!text) return;
+  const rects = selectionRects(pageEl, range);
+  S.tsel = { pageEl, a, b };
+  $$(".tsel, .thandle", S.r?.pages || document).forEach((d) => d.remove());
+  for (const [x, y, w, h] of rects) {
+    const d = document.createElement("div"); d.className = "tsel";
+    d.style.cssText = `left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${h * 100}%`; pageEl.appendChild(d);
+  }
+  const first = rects.reduce((m, r) => (!m || r[1] < m[1] - 0.004 || (Math.abs(r[1] - m[1]) < 0.004 && r[0] < m[0]) ? r : m), null);
+  const last = rects.reduce((m, r) => (!m || r[1] > m[1] + 0.004 || (Math.abs(r[1] - m[1]) < 0.004 && r[0] + r[2] > m[0] + m[2]) ? r : m), null);
+  if (first) for (const [end, r] of [["a", first], ["b", last]]) {
+    const hd = document.createElement("div"); hd.className = "thandle " + end; hd.dataset.end = end;
+    hd.style.cssText = `left:${(end === "a" ? r[0] : r[0] + r[2]) * 100}%;top:${r[1] * 100}%;height:${r[3] * 100}%`;
+    pageEl.appendChild(hd);
+  }
+  // the words around it, so a single word is translated in its sense here
+  const all = spans.map((s) => s.textContent).join(" ").replace(/\s+/g, " "), k = all.indexOf(text);
+  S.sel = { text: text.slice(0, 1500), page: +pageEl.dataset.n, rects, ctx: k < 0 ? "" : all.slice(Math.max(0, k - 300), k + text.length + 300) };
+  showSelbar();
+}
+function clearSel() {
+  S.tsel = null; S.sel = null;
+  $$(".tsel, .thandle").forEach((d) => d.remove());
+  hideSelbar();
+}
+// a tap: open the highlight under it, else dismiss the selection, else select the word
+function tapAt(x, y, target) {
+  const pg = target.closest?.(".page"); if (!pg) return;
+  const b = pg.getBoundingClientRect(), fx = (x - b.left) / b.width, fy = (y - b.top) / b.height, pad = 0.006;
+  const ann = (S.paper.annotations || []).find((a) => a.page === +pg.dataset.n && (a.rects || []).some(([rx, ry, rw, rh]) => fx >= rx - pad && fx <= rx + rw + pad && fy >= ry - pad && fy <= ry + rh + pad));
+  if (ann) { clearSel(); return annotationSheet(ann); }
+  if (S.tsel) return clearSel();
+  const h = hitChar(pg, x, y);
+  if (h) { const w = wordAround(pg, h); setSel(pg, w.a, w.b); }
+}
+function wireSelection(reader) {
+  let g = null;  // the gesture in progress
+  const at = (x, y) => (S.tsel ? hitChar(S.tsel.pageEl, x, y, true) : null);
+  const edgeScroll = (y) => {
+    const r = reader.getBoundingClientRect();
+    if (y < r.top + 50) reader.scrollTop -= 14; else if (y > r.bottom - 90) reader.scrollTop += 14;
+  };
+  const drag = (x, y) => {
+    edgeScroll(y);
+    const h = at(x, y); if (!h) return;
+    if (g.mode === "long") {  // grow from the word you pressed, a word at a time
+      const w = wordAround(S.tsel.pageEl, h);
+      cmpPos(w.a, g.word.a) >= 0 ? setSel(S.tsel.pageEl, g.word.a, w.b) : setSel(S.tsel.pageEl, w.a, g.word.b);
+    } else {  // a handle moves its end, a character at a time
+      const other = g.end === "a" ? S.tsel.b : S.tsel.a;
+      setSel(S.tsel.pageEl, h, other);
+      if (cmpPos(h, other) > 0) g.end = "b"; else if (cmpPos(h, other) < 0) g.end = "a";
+    }
+  };
+  reader.addEventListener("touchstart", (e) => {
+    clearTimeout(g?.timer);
+    if (e.touches.length > 1) { g = null; return; }  // pinch
+    const p = e.touches[0], hd = e.target.closest(".thandle");
+    if (hd && S.tsel) { e.preventDefault(); g = { mode: "handle", end: hd.dataset.end }; return; }
+    g = { mode: "maybe", x: p.clientX, y: p.clientY, target: e.target };
+    g.timer = setTimeout(() => {
+      if (g?.mode !== "maybe") return;
+      const pg = g.target.closest?.(".page"), h = pg && hitChar(pg, g.x, g.y);
+      if (!h) return;
+      g.mode = "long"; g.word = wordAround(pg, h); setSel(pg, g.word.a, g.word.b);
+      navigator.vibrate?.(8);
+    }, 380);
+  }, { passive: false });
+  reader.addEventListener("touchmove", (e) => {
+    if (!g) return;
+    const p = e.touches[0];
+    if (g.mode === "maybe") { if (Math.hypot(p.clientX - g.x, p.clientY - g.y) > 10) { clearTimeout(g.timer); g.mode = "scroll"; } return; }
+    if (g.mode === "long" || g.mode === "handle") { e.preventDefault(); drag(p.clientX, p.clientY); }
+  }, { passive: false });
+  reader.addEventListener("touchend", (e) => {
+    if (!g) return;
+    clearTimeout(g.timer);
+    if (g.mode === "maybe") { e.preventDefault(); tapAt(g.x, g.y, g.target); }
+    else if (g.mode !== "scroll") e.preventDefault();
+    g = null;
+  }, { passive: false });
+  reader.addEventListener("touchcancel", () => { clearTimeout(g?.timer); g = null; });
+  // with a mouse (the desktop browser): drag to select, click a word or a highlight
+  let m = null;
+  reader.addEventListener("mousedown", (e) => {
+    if (e.button) return;
+    const hd = e.target.closest(".thandle");
+    m = hd && S.tsel ? { mode: "handle", end: hd.dataset.end } : { mode: "maybe", x: e.clientX, y: e.clientY, target: e.target };
+    e.preventDefault();
+  });
+  window.addEventListener("mousemove", (e) => {
+    if (!m) return;
+    if (m.mode === "maybe" && Math.hypot(e.clientX - m.x, e.clientY - m.y) > 4) {
+      const pg = m.target.closest?.(".page"), h = pg && hitChar(pg, m.x, m.y);
+      if (!h) { m = null; return; }
+      setSel(pg, h, h); m = { mode: "handle", end: "b" };
+    }
+    if (m.mode === "handle") { g = m; drag(e.clientX, e.clientY); g = null; }
+  });
+  window.addEventListener("mouseup", (e) => { if (m?.mode === "maybe") tapAt(m.x, m.y, m.target); m = null; });
+}
 function showSelbar() {
   const b = $("#selbar");
   b.innerHTML = Object.entries(HL).map(([c, v]) => `<button class="dot" data-c="${c}" style="background:${v}" aria-label="Highlight ${c}"></button>`).join("")
@@ -462,7 +582,7 @@ function showSelbar() {
 function hideSelbar() { $("#selbar").classList.add("hidden"); }
 async function selAction(btn) {
   const s = S.sel; if (!s) return;
-  const clear = () => { getSelection()?.removeAllRanges(); hideSelbar(); };
+  const clear = clearSel;
   if (btn.dataset.c) { await addHighlight(s, btn.dataset.c); clear(); return; }
   const a = btn.dataset.a;
   if (a === "copy") { navigator.clipboard?.writeText(s.text).then(() => toast("Copied")); clear(); return; }
