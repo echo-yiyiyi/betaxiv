@@ -193,6 +193,21 @@ Starting betaXiv (`./betaxiv.sh start` or betaXiv.app) also starts phone access 
 
 The QR code holds a pairing key. A device without it gets nothing, even inside your tailnet. **Unpair all phones** makes a new key; **Stop sharing** turns `tailscale serve` off.
 
+### Run it on another machine
+betaXiv can run on an always-on machine (a Linux workstation, say) so your phone works while your laptop is closed. The laptop then only opens it, through an SSH tunnel, and the browser extension and betaXiv.app work as before.
+1. On the machine: `git clone` this repository into `~/betaxiv`, copy your `data/` folder over (`rsync -a data/ <host>:betaxiv/data/`), and sign in to Claude Code there (`claude`; for a server, `claude setup-token` lasts longer).
+2. If other people log in to that machine, run `touch ~/betaxiv/data/shared_host` there. betaXiv then lets you in only through a socket that only your account can open (your tunnel uses it); its port asks for the pairing key, like a phone.
+3. Start it: `./betaxiv.sh start`. To start it again after a reboot, add `@reboot cd $HOME/betaxiv && ./betaxiv.sh start` to `crontab -e`.
+4. For the phone, set up Tailscale there as in *On your phone* (on Linux without root: the static `tailscale` and `tailscaled` from pkgs.tailscale.com in `~/.local/bin`, state in `~/.local/share/betaxiv-tailscale`).
+5. On the laptop, create `remote.conf` next to `betaxiv.sh`:
+
+   ```bash
+   BETAXIV_REMOTE=my-workstation   # the ssh host (from ~/.ssh/config)
+   BETAXIV_REMOTE_TS=betaxiv       # its Tailscale name: used when ssh cannot reach it directly (off campus, no VPN)
+   ```
+
+   Now `./betaxiv.sh start` (or betaXiv.app) opens the tunnel instead of starting a server; `./betaxiv.sh server-logs` shows the server's output.
+
 ### Import a library
 Click **Bookmarks** in the top bar, then **⤓ Import library** at the bottom of the left sidebar (under the folder list). This opens the import dialog.
 

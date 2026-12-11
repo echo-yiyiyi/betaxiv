@@ -64,7 +64,7 @@ stop() {
 # On the same network ssh goes straight there; elsewhere through Tailscale (tailscale nc), so no VPN is needed.
 ts_cli() {
   local b; for b in /opt/homebrew/bin/tailscale /usr/local/bin/tailscale "$HOME/.local/bin/tailscale"; do
-    [ -x "$b" ] && [ -S "$TS_DIR/tailscaled.sock" ] && { echo "$b --socket=$TS_DIR/tailscaled.sock"; return; }
+    [ -x "$b" ] && [ -S "$TS_DIR/tailscaled.sock" ] && { echo "$b --socket='$TS_DIR/tailscaled.sock'"; return; }
   done; return 1
 }
 tunnel() {
