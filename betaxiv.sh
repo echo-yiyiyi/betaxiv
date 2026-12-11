@@ -10,7 +10,7 @@
 #   ./betaxiv.sh app       (macOS) build betaXiv.app, a switch you click to start / open / stop it
 #   ./betaxiv.sh phone     (macOS) show the QR code that pairs your phone (see README, "On your phone")
 # With a remote.conf (see below), betaXiv runs on another machine and these open, close and show it from here;
-#   ./betaxiv.sh server-status | server-restart | server-stop | server-update | server-logs   act on that machine.
+#   ./betaxiv.sh server-status | server-start | server-restart | server-stop | server-update | server-logs   act on that machine.
 # Set BETAXIV_PORT to use another port (default 8787).
 set -euo pipefail
 
@@ -130,11 +130,12 @@ if [ -n "$REMOTE" ]; then
     tunnel) tunnel; exit ;;
     status) if running; then echo "betaXiv is running at $URL (on $REMOTE, through a tunnel)"; else echo "betaXiv is not open here (it runs on $REMOTE)"; fi; exit ;;
     # control betaXiv on the remote machine (ssh straight there, else through Tailscale like the tunnel)
-    server-logs|server-status|server-restart|server-stop|server-update)
+    server-logs|server-status|server-start|server-restart|server-stop|server-update)
       rcmd="cd ${BETAXIV_REMOTE_DIR:-betaxiv} && "
       case "$1" in
         server-logs) rcmd+="./betaxiv.sh logs | tail -60" ;;
-        server-status) rcmd+="./betaxiv.sh status" ;;
+        server-status) rcmd+='if ./betaxiv.sh status | grep -q "is running"; then echo running; else echo stopped; fi; git log -1 --format="version %h, %cs"' ;;
+        server-start) rcmd+="./betaxiv.sh start" ;;
         server-restart) rcmd+="./betaxiv.sh restart" ;;
         server-stop) rcmd+="./betaxiv.sh stop" ;;
         server-update) rcmd+="git pull --ff-only && ./betaxiv.sh restart" ;;
@@ -144,6 +145,7 @@ if [ -n "$REMOTE" ]; then
         ts="$(ts_cli)" && [ -n "${BETAXIV_REMOTE_TS:-}" ] && ssh "${sshopts[@]}" -o "ProxyCommand=$ts nc $BETAXIV_REMOTE_TS 22" "$REMOTE" "$rcmd"; } \
         || { echo "Could not reach $REMOTE" >&2; exit 1; }
       if [ "$1" = server-stop ]; then stop >/dev/null; fi  # nothing to open any more
+      if [ "$1" = server-start ]; then remote_start >/dev/null; fi
       exit ;;
   esac
   start() { remote_start; }
