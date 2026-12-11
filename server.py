@@ -1105,8 +1105,8 @@ class Handler(SimpleHTTPRequestHandler):
             if path == "/api/mobile":
                 if not self.is_desktop():
                     return self.send_json({"error": "only from this Mac"}, 403)
-                return self.send_json({"token": pair_token(), "port": self.server.server_address[1],
-                                       "tailscale": tailscale_info(self.server.server_address[1])})
+                return self.send_json({"token": pair_token(), "port": HTTP_PORT,
+                                       "tailscale": tailscale_info(HTTP_PORT)})
             if path == "/api/webnotes":
                 o = self.headers.get("Origin")
                 if o and o not in READER_ORIGINS and o not in EXTENSION_ORIGINS:
@@ -1378,7 +1378,7 @@ class Handler(SimpleHTTPRequestHandler):
         if path.startswith("/api/mobile/"):
             if not self.is_desktop() or (o and o not in READER_ORIGINS):
                 return self.send_json({"error": "only from this Mac"}, 403)
-            port = self.server.server_address[1]
+            port = HTTP_PORT
             if path == "/api/mobile/unpair":
                 pair_token(new=True)
                 return self.send_json({"ok": True, "token": pair_token()})
@@ -1781,6 +1781,7 @@ class UnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer)
 
 # A machine other people log in to (data/shared_host exists): 127.0.0.1 is not just you there, so the TCP port
 # needs the pairing key like a phone, and you come in through the socket instead.
+HTTP_PORT = 8787  # the TCP port (set in main); the socket server's address is a path
 SHARED_HOST = os.path.exists(os.path.join(DATA, "shared_host"))
 SOCKET_PATH = os.path.join(DATA, "betaxiv.sock")
 
@@ -1789,6 +1790,8 @@ def main():
     port = 8787
     if "--port" in sys.argv:
         port = int(sys.argv[sys.argv.index("--port") + 1])
+    global HTTP_PORT
+    HTTP_PORT = port
     if not load_db()["papers"]:
         try:
             print("First run: syncing OLMo papers from arXiv…")
