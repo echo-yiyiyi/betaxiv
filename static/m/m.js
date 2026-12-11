@@ -611,7 +611,7 @@ function wireSelection(reader) {
 function showSelbar() {
   const b = $("#selbar");
   b.innerHTML = Object.entries(HL).map(([c, v]) => `<button class="dot" data-c="${c}" style="background:${v}" aria-label="Highlight ${c}"></button>`).join("")
-    + `<span class="sep"></span><button class="t" data-a="note">Note</button><button class="t" data-a="tr">Translate</button><button class="t" data-a="ask">Ask</button><button class="t" data-a="copy">Copy</button>`;
+    + `<span class="sep"></span><button class="t" data-a="note">Note</button><button class="t" data-a="tr">Translate</button><button class="t" data-a="explain">Explain</button><button class="t" data-a="ask">Ask</button>`;
   b.classList.remove("hidden");
 }
 function hideSelbar() { $("#selbar").classList.add("hidden"); }
@@ -620,7 +620,10 @@ async function selAction(btn) {
   const clear = clearSel;
   if (btn.dataset.c) { await addHighlight(s, btn.dataset.c); clear(); return; }
   const a = btn.dataset.a;
-  if (a === "copy") { navigator.clipboard?.writeText(s.text).then(() => toast("Copied")); clear(); return; }
+  if (a === "explain") {  // straight to an answer in Chat, as Explain does on the Mac
+    S.quote = { text: s.text, page: s.page }; clear(); showTab("chat");
+    sendChat("Explain this passage in plain terms, including any notation, and how it fits into the paper."); return;
+  }
   if (a === "ask") { S.quote = { text: s.text, page: s.page }; clear(); showTab("chat"); drawQuote(); $(".composer textarea")?.focus(); return; }
   if (a === "note") { clear(); annotationSheet(null, s); return; }
   if (a === "tr") {

@@ -170,7 +170,7 @@ Click a paper to open the reader.
 ### On your phone
 betaXiv has a phone app: a web app you add to the iPhone (or Android) home screen.
 - **What it has:** Explore (For You, Hot, New), Library (folders and statuses), Search (your library and arXiv titles), and each paper's Abstract, PDF, Overview, Chat and Notes.
-- **Reading:** in the PDF, select text to highlight it (4 colours), add a note, translate it or ask about it. Tap a highlight to edit its note. Pinch or use − / + to zoom.
+- **Reading:** in the PDF, tap a word to select it (drag the handles, or long-press and drag, to select more; a magnifier shows where you are). Then highlight it (4 colours), add a note, translate it, have it explained, or ask about it. Tap a highlight to edit its note. Pinch or use − / + to zoom.
 - **Sync:** the phone reads from and writes to the betaXiv server on your Mac, so it uses the same library, highlights, notes and chats. Nothing is copied, so nothing gets out of sync. Your Mac must be on and awake, with betaXiv running. While the Mac is on its charger, betaXiv keeps it from going to sleep (closing the lid still puts it to sleep; set `BETAXIV_AWAKE=0` to turn this off).
 
 To set it up, use [Tailscale](https://tailscale.com) (free for personal use). It makes a private network between your own devices, so the phone reaches the Mac from anywhere and nobody else can.
