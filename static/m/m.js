@@ -353,7 +353,8 @@ async function renderPage(el) {
   el.dataset.st = "1";
   const scale = r.scale, n = +el.dataset.n;
   const page = await r.doc.getPage(n);
-  const vp = page.getViewport({ scale });
+  // every page fits the width, also when its size differs from the first (a scanned cover, an appendix)
+  const vp = page.getViewport({ scale: (scale * r.unit.width) / page.getViewport({ scale: 1 }).width });
   // keep each canvas within what iOS allows (and memory small): at most ~5 million pixels
   let ratio = Math.min(window.devicePixelRatio || 1, 3);
   if (vp.width * vp.height * ratio * ratio > 5e6) ratio = Math.sqrt(5e6 / (vp.width * vp.height));
@@ -432,16 +433,19 @@ function charBox(node, i) { const r = document.createRange(); r.setStart(node, i
 // the character under (x, y) on a page; loose: the nearest one, for dragging past the end of a line
 function hitChar(pageEl, x, y, loose) {
   if (!$(".textLayer[data-ready]", pageEl)) return null;
-  const spans = tlSpans(pageEl); let best = -1, bd = loose ? 1e9 : 12;
+  // a fingertip is larger than a line of small print (scanned books): take the nearest word within a finger's reach
+  const spans = tlSpans(pageEl); let best = -1, bd = loose ? 1e9 : 30;
   spans.forEach((sp, si) => {
+    if (!loose && !sp.textContent.trim()) return;  // OCR text has a span for each space
     const r = sp.getBoundingClientRect();
     const dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0, dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
-    const d = dy * 3 + dx;  // stay on the line you touched
+    const d = dy * 2 + dx;  // prefer the line you touched
     if (d < bd) { bd = d; best = si; }
   });
   if (best < 0) return null;
   const t = spans[best].firstChild; let off = 0, bdx = Infinity;
   for (let i = 0; i < t.length; i++) {
+    if (!loose && /\s/.test(t.data[i])) continue;
     const r = charBox(t, i), dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
     if (dx < bdx) { bdx = dx; off = i; if (!dx) break; }
   }
@@ -451,6 +455,7 @@ function wordAround(pageEl, h) {
   const t = tlSpans(pageEl)[h.si].textContent; let s = h.off, e = h.off;
   // a hyphen between letters joins a word (Mixture-of-Experts, 1M-token)
   const inWord = (i) => WORDCH.test(t[i] || "") || (/[-‐]/.test(t[i] || "") && WORDCH.test(t[i - 1] || "") && WORDCH.test(t[i + 1] || ""));
+  for (let k = 1; k <= 3 && !inWord(s); k++) { if (inWord(h.off - k)) s = e = h.off - k; else if (inWord(h.off + k)) s = e = h.off + k; }  // on punctuation: the word next to it
   if (inWord(s)) { while (s > 0 && inWord(s - 1)) s--; while (e < t.length - 1 && inWord(e + 1)) e++; }
   return { a: { si: h.si, off: s }, b: { si: h.si, off: e } };
 }
@@ -507,6 +512,33 @@ function tapAt(x, y, target) {
   const h = hitChar(pg, x, y);
   if (h) { const w = wordAround(pg, h); setSel(pg, w.a, w.b); }
 }
+// the magnifier above your finger while you drag (as iOS has): the page and the selection under it, enlarged
+const LOUPE = { w: 128, h: 64, zoom: 1.8 };
+function showLoupe(x, y) {
+  const pageEl = S.tsel?.pageEl, src = pageEl && $("canvas", pageEl);
+  let c = $("#loupe");
+  if (!src) return hideLoupe();
+  if (!c) {
+    c = document.createElement("canvas"); c.id = "loupe";
+    const d = window.devicePixelRatio || 1; c.width = LOUPE.w * d; c.height = LOUPE.h * d;
+    document.body.appendChild(c);
+  }
+  const d = c.width / LOUPE.w, ctx = c.getContext("2d"), pr = pageEl.getBoundingClientRect();
+  const k = src.width / pr.width;  // canvas pixels per screen pixel
+  const sw = LOUPE.w / LOUPE.zoom, sh = LOUPE.h / LOUPE.zoom;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(src, (x - pr.left - sw / 2) * k, (y - pr.top - sh / 2) * k, sw * k, sh * k, 0, 0, c.width, c.height);
+  ctx.setTransform(d * LOUPE.zoom, 0, 0, d * LOUPE.zoom, d * (LOUPE.w / 2 - (x - pr.left) * LOUPE.zoom), d * (LOUPE.h / 2 - (y - pr.top) * LOUPE.zoom));
+  ctx.fillStyle = "rgba(22, 112, 166, .3)";
+  for (const [rx, ry, rw, rh] of S.sel?.rects || []) ctx.fillRect(rx * pr.width, ry * pr.height, rw * pr.width, rh * pr.height);
+  ctx.setTransform(d, 0, 0, d, 0, 0);
+  ctx.fillStyle = "#1670a6"; ctx.fillRect(LOUPE.w / 2 - 1, LOUPE.h / 2 - 12, 2, 24);  // where your finger is
+  c.style.left = Math.max(6, Math.min(innerWidth - LOUPE.w - 6, x - LOUPE.w / 2)) + "px";
+  c.style.top = Math.max(6, y - LOUPE.h - 46) + "px";
+  c.classList.remove("hidden");
+}
+function hideLoupe() { $("#loupe")?.classList.add("hidden"); }
 function wireSelection(reader) {
   let g = null;  // the gesture in progress
   const at = (x, y) => (S.tsel ? hitChar(S.tsel.pageEl, x, y, true) : null);
@@ -516,7 +548,9 @@ function wireSelection(reader) {
   };
   const drag = (x, y) => {
     edgeScroll(y);
-    const h = at(x, y); if (!h) return;
+    const h = at(x, y);
+    showLoupe(x, y);
+    if (!h) return;
     if (g.mode === "long") {  // grow from the word you pressed, a word at a time
       const w = wordAround(S.tsel.pageEl, h);
       cmpPos(w.a, g.word.a) >= 0 ? setSel(S.tsel.pageEl, g.word.a, w.b) : setSel(S.tsel.pageEl, w.a, g.word.b);
@@ -537,7 +571,7 @@ function wireSelection(reader) {
       const pg = g.target.closest?.(".page"), h = pg && hitChar(pg, g.x, g.y);
       if (!h) return;
       g.mode = "long"; g.word = wordAround(pg, h); setSel(pg, g.word.a, g.word.b);
-      navigator.vibrate?.(8);
+      showLoupe(g.x, g.y); navigator.vibrate?.(8);
     }, 380);
   }, { passive: false });
   reader.addEventListener("touchmove", (e) => {
@@ -547,13 +581,14 @@ function wireSelection(reader) {
     if (g.mode === "long" || g.mode === "handle") { e.preventDefault(); drag(p.clientX, p.clientY); }
   }, { passive: false });
   reader.addEventListener("touchend", (e) => {
+    hideLoupe();
     if (!g) return;
     clearTimeout(g.timer);
     if (g.mode === "maybe") { e.preventDefault(); tapAt(g.x, g.y, g.target); }
     else if (g.mode !== "scroll") e.preventDefault();
     g = null;
   }, { passive: false });
-  reader.addEventListener("touchcancel", () => { clearTimeout(g?.timer); g = null; });
+  reader.addEventListener("touchcancel", () => { clearTimeout(g?.timer); g = null; hideLoupe(); });
   // with a mouse (the desktop browser): drag to select, click a word or a highlight
   let m = null;
   reader.addEventListener("mousedown", (e) => {
@@ -571,7 +606,7 @@ function wireSelection(reader) {
     }
     if (m.mode === "handle") { g = m; drag(e.clientX, e.clientY); g = null; }
   });
-  window.addEventListener("mouseup", (e) => { if (m?.mode === "maybe") tapAt(m.x, m.y, m.target); m = null; });
+  window.addEventListener("mouseup", (e) => { hideLoupe(); if (m?.mode === "maybe") tapAt(m.x, m.y, m.target); m = null; });
 }
 function showSelbar() {
   const b = $("#selbar");

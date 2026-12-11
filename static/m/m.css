@@ -113,6 +113,8 @@ body.paper #tabbar { display: none; }
 .thandle::before { content: ""; position: absolute; left: 14px; top: 0; bottom: 0; width: 2px; background: #1670a6; }
 .thandle::after { content: ""; position: absolute; left: 7px; width: 16px; height: 16px; border-radius: 50%; background: #1670a6; }
 .thandle.a::after { top: -14px; }
+#loupe { position: fixed; z-index: 70; width: 128px; height: 64px; border-radius: 32px; pointer-events: none;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .12), 0 6px 20px rgba(0, 0, 0, .28); background: #fff; }
 .thandle.b::after { bottom: -14px; }
 .textLayer .endOfContent { display: block; position: absolute; inset: 100% 0 0; z-index: -1; user-select: none; }
 .textLayer span.flash { background: rgba(255, 196, 0, .55); border-radius: 2px; }
