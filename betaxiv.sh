@@ -8,6 +8,7 @@
 #   ./betaxiv.sh attach    watch it live (detach again with Ctrl-b d)
 #   ./betaxiv.sh open      start if needed, then open it in your browser
 #   ./betaxiv.sh app       (macOS) build betaXiv.app, a switch you click to start / open / stop it
+#   ./betaxiv.sh phone     (macOS) show the QR code that pairs your phone (see README, "On your phone")
 # Set BETAXIV_PORT to use another port (default 8787).
 set -euo pipefail
 
@@ -85,5 +86,6 @@ case "${1:-status}" in
   attach) tmux attach -t "$SESSION" ;;
   open) start; open "$URL" 2>/dev/null || xdg-open "$URL" 2>/dev/null || echo "Open $URL" ;;
   app) build_app ;;
+  phone) running || start; osascript -l JavaScript "$DIR/app/phone-qr.js" "$URL" "$DIR/app/icon.png" ;;
   *) sed -n '2,11p' "$0"; exit 1 ;;
 esac

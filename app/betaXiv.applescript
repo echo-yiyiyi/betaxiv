@@ -13,7 +13,7 @@ repeat
 				open location appURL
 				exit repeat
 			else if r is "Phone…" then
-				open location appURL & "#/phone"
+				do shell script sh & " phone"  -- a window with the QR code, no browser
 				exit repeat
 			else if r is "Stop" then
 				do shell script sh & " stop"
