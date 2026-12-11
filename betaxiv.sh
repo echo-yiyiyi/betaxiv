@@ -22,10 +22,11 @@ export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "betaXiv: '$1' not found. $2" >&2; exit 1; }; }
 running() { tmux has-session -t "$SESSION" 2>/dev/null; }
-up() { curl -fsS -o /dev/null "$URL/" 2>/dev/null; }
+up() { [ "$(curl -s -o /dev/null -w '%{http_code}' "$URL/" 2>/dev/null)" != 000 ]; }  # any answer (401 on a shared machine)
 
 # Phone access on a Mac that will not run Tailscale's app (see README): keep the userspace tailscaled running.
-TS_DIR="${TAILSCALE_DIR:-$HOME/Library/Application Support/betaxiv-tailscale}"
+if [ "$(uname)" = Darwin ]; then TS_DIR_DEFAULT="$HOME/Library/Application Support/betaxiv-tailscale"; else TS_DIR_DEFAULT="$HOME/.local/share/betaxiv-tailscale"; fi
+TS_DIR="${TAILSCALE_DIR:-$TS_DIR_DEFAULT}"
 ts_start() {
   [ -f "$TS_DIR/tailscaled.state" ] && command -v tailscaled >/dev/null 2>&1 || return 0
   tmux has-session -t bx-ts 2>/dev/null && return 0

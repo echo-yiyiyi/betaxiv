@@ -26,6 +26,7 @@ import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+import socketserver
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 import recommend
@@ -930,13 +931,15 @@ def pair_token(new=False):
 
 # Tailscale's own Mac app needs a VPN extension, which a managed Mac may not allow. The open-source tailscaled can
 # instead run as you, in userspace mode, with its socket here (see the README); then the CLI must be pointed at it.
-TS_USER_SOCKET = os.environ.get("TAILSCALE_SOCKET") or os.path.expanduser("~/Library/Application Support/betaxiv-tailscale/tailscaled.sock")
+TS_USER_DIR = os.path.expanduser("~/Library/Application Support/betaxiv-tailscale" if sys.platform == "darwin" else "~/.local/share/betaxiv-tailscale")
+TS_USER_SOCKET = os.environ.get("TAILSCALE_SOCKET") or os.path.join(TS_USER_DIR, "tailscaled.sock")
 
 
 def tailscale_bin():
     """The tailscale command to run, as a list (with --socket when a userspace tailscaled is running)."""
     if os.path.exists(TS_USER_SOCKET):  # the open-source CLI (the Mac app's own one ignores --socket)
-        for b in ("/opt/homebrew/bin/tailscale", "/usr/local/opt/tailscale/bin/tailscale", "/home/linuxbrew/.linuxbrew/bin/tailscale"):
+        for b in ("/opt/homebrew/bin/tailscale", "/usr/local/opt/tailscale/bin/tailscale", "/home/linuxbrew/.linuxbrew/bin/tailscale",
+                  os.path.expanduser("~/.local/bin/tailscale")):
             if os.path.exists(b):
                 return [b, "--socket=" + TS_USER_SOCKET]
     for b in (shutil.which("tailscale"), "/Applications/Tailscale.app/Contents/MacOS/Tailscale"):
@@ -1014,8 +1017,17 @@ class Handler(SimpleHTTPRequestHandler):
 
     # -- who is asking: the desktop on this Mac, or a paired phone
     def is_desktop(self):
+        """You, on this computer (or through your SSH tunnel). On a shared machine only the owner-only socket counts:
+        anyone logged in there can reach 127.0.0.1."""
         host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
-        return self.client_address[0] in ("127.0.0.1", "::1") and host in ("localhost", "127.0.0.1", "::1")
+        if host not in ("localhost", "127.0.0.1", "::1"):
+            return False
+        if isinstance(self.server, UnixHTTPServer):
+            return True
+        return not SHARED_HOST and self.client_address[0] in ("127.0.0.1", "::1")
+
+    def address_string(self):
+        return self.client_address[0] if isinstance(self.client_address, tuple) and self.client_address else "socket"
 
     def paired(self):
         c = self.headers.get("Cookie") or ""
@@ -1752,6 +1764,27 @@ class Handler(SimpleHTTPRequestHandler):
         self.sse("done", {})
 
 
+class UnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    """betaXiv on a Unix socket only you can open: how your Mac reaches it on a shared machine (ssh -L 8787:<socket>)."""
+    daemon_threads = True
+
+    def server_bind(self):
+        if os.path.exists(self.server_address):
+            os.remove(self.server_address)
+        old = os.umask(0o177)
+        try:
+            super().server_bind()
+        finally:
+            os.umask(old)
+        os.chmod(self.server_address, 0o600)
+
+
+# A machine other people log in to (data/shared_host exists): 127.0.0.1 is not just you there, so the TCP port
+# needs the pairing key like a phone, and you come in through the socket instead.
+SHARED_HOST = os.path.exists(os.path.join(DATA, "shared_host"))
+SOCKET_PATH = os.path.join(DATA, "betaxiv.sock")
+
+
 def main():
     port = 8787
     if "--port" in sys.argv:
@@ -1793,6 +1826,10 @@ def main():
         threading.Thread(target=web.serve_forever, daemon=True).start()
     except OSError as e:
         print("web view port %d unavailable (%s); saved web pages will show their saved copy" % (port + 1, e))
+    if SHARED_HOST:
+        usrv = UnixHTTPServer(SOCKET_PATH, Handler)
+        threading.Thread(target=usrv.serve_forever, daemon=True).start()
+        print("Shared machine: your access is the socket %s (the port asks for the pairing key)" % SOCKET_PATH)
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     print("betaXiv running at http://localhost:%d" % port)
     srv.serve_forever()
