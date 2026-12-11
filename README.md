@@ -197,7 +197,7 @@ The QR code holds a pairing key. A device without it gets nothing, even inside y
 
 ### Run it on another machine
 betaXiv can run on an always-on machine (a Linux workstation, say) so your phone works while your laptop is closed. The laptop then only opens it, through an SSH tunnel, and the browser extension and betaXiv.app work as before.
-1. On the machine: `git clone` this repository into `~/betaxiv`, copy your `data/` folder over (`rsync -a data/ <host>:betaxiv/data/`), and sign in to Claude Code there (`claude`; for a server, `claude setup-token` lasts longer).
+1. On the machine: `git clone` this repository into `~/betaxiv`, copy your `data/` folder over (`rsync -a data/ <host>:betaxiv/data/`), and give it a long-lived Claude sign-in: `./betaxiv.sh claude-signin` there (or `./betaxiv.sh server-signin` from the laptop, once step 5 is done). It runs `claude setup-token`, asks you to paste the token it prints, keeps it in `~/.config/betaxiv/claude_token` (readable only by you) and restarts betaXiv with it. An ordinary `claude` login expires after a while, and then the AI features stop.
 2. If other people log in to that machine, run `touch ~/betaxiv/data/shared_host` there. betaXiv then lets you in only through a socket that only your account can open (your tunnel uses it); its port asks for the pairing key, like a phone.
 3. Start it: `./betaxiv.sh start`. To start it again after a reboot, add `@reboot cd $HOME/betaxiv && ./betaxiv.sh start` to `crontab -e`.
 4. For the phone, set up Tailscale there as in *On your phone* (on Linux without root: the static `tailscale` and `tailscaled` from pkgs.tailscale.com in `~/.local/bin`, state in `~/.local/share/betaxiv-tailscale`).

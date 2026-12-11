@@ -10,6 +10,7 @@
 #   ./betaxiv.sh app       (macOS) build betaXiv.app, a switch you click to start / open / stop it
 #   ./betaxiv.sh phone     (macOS) show the QR code that pairs your phone (see README, "On your phone")
 # With a remote.conf (see below), betaXiv runs on another machine and these open, close and show it from here;
+#   ./betaxiv.sh claude-signin   a long-lived Claude sign-in for a server that is always on (server-signin: on that machine)
 #   ./betaxiv.sh server-status | server-start | server-restart | server-stop | server-update | server-logs   act on that machine.
 # Set BETAXIV_PORT to use another port (default 8787).
 set -euo pipefail
@@ -40,6 +41,25 @@ ts_start() {
   tmux new-session -d -s bx-ts "tailscaled --tun=userspace-networking --socket='$TS_DIR/tailscaled.sock' --statedir='$TS_DIR' >'$TS_DIR/log.txt' 2>&1"
 }
 
+# A long-lived Claude sign-in for an always-on server (claude setup-token), kept where only you can read it.
+TOKEN_FILE="${BETAXIV_TOKEN_FILE:-$HOME/.config/betaxiv/claude_token}"
+claude_signin() {
+  need claude "Install Claude Code first: https://claude.com/claude-code"
+  echo "1) Sign in: open the link below on any computer, approve, and paste the code back here."
+  echo "2) Then paste the token it prints (starts with sk-ant-oat) when asked. Nothing is shown as you paste."
+  echo
+  claude setup-token || exit 1
+  echo
+  local t
+  read -rsp "Paste the token here, then press Return: " t; echo
+  t="$(printf %s "$t" | tr -d '[:space:]')"
+  case "$t" in sk-ant-*) ;; *) echo "That doesn't look like a token (it starts with sk-ant-). Nothing saved." >&2; exit 1 ;; esac
+  mkdir -p "$(dirname "$TOKEN_FILE")"
+  (umask 077; printf %s "$t" > "$TOKEN_FILE")
+  echo "Saved (readable only by you). Restarting betaXiv so it uses it..."
+  if running; then stop; fi; start
+}
+
 start() {
   need tmux "Install it with: brew install tmux"
   ts_start
@@ -52,7 +72,7 @@ start() {
   local awake=""
   [ "${BETAXIV_AWAKE:-1}" != 0 ] && command -v caffeinate >/dev/null 2>&1 && awake="caffeinate -s"
   tmux new-session -d -s "$SESSION" -c "$DIR" \
-    "export PATH='$PATH'; while true; do $awake python3 -u server.py --port $PORT; echo 'betaXiv exited, restarting in 3 s (./betaxiv.sh stop to stop)'; sleep 3; done"
+    "export PATH='$PATH'; while true; do [ -s '$TOKEN_FILE' ] && export CLAUDE_CODE_OAUTH_TOKEN=\"\$(cat '$TOKEN_FILE')\"; $awake python3 -u server.py --port $PORT; echo 'betaXiv exited, restarting in 3 s (./betaxiv.sh stop to stop)'; sleep 3; done"
   for _ in $(seq 1 30); do up && break; sleep 0.5; done
   if up; then echo "betaXiv is running at $URL"; else echo "betaXiv did not come up yet; see ./betaxiv.sh logs" >&2; exit 1; fi
 }
@@ -156,6 +176,7 @@ if [ -n "$REMOTE" ]; then
   case "${1:-status}" in
     start|restart) [ "${1}" = restart ] && stop; remote_start; exit ;;
     tunnel) tunnel; exit ;;
+    server-signin) exec ssh -t "$REMOTE" "cd ${BETAXIV_REMOTE_DIR:-betaxiv} && ./betaxiv.sh claude-signin" ;;
     status) if running; then echo "betaXiv is running at $URL (on $REMOTE, through a tunnel)"; else echo "betaXiv is not open here (it runs on $REMOTE)"; fi; exit ;;
     # control betaXiv on the remote machine (ssh straight there, else through Tailscale like the tunnel)
     server-logs|server-status|server-start|server-restart|server-stop|server-update)
@@ -187,7 +208,8 @@ case "${1:-status}" in
   attach) tmux attach -t "$SESSION" ;;
   open) start; open "$URL" 2>/dev/null || xdg-open "$URL" 2>/dev/null || echo "Open $URL" ;;
   app) build_app ;;
-  where) echo "$REMOTE" ;;  # the machine betaXiv runs on, empty if this one (for the Mac app)
+  where) echo "$REMOTE" ;;
+  claude-signin) claude_signin ;;  # the machine betaXiv runs on, empty if this one (for the Mac app)
   phone) running || start; osascript -l JavaScript "$DIR/app/phone-qr.js" "$URL" "$DIR/app/icon.png" ;;
-  *) sed -n '2,14p' "$0"; exit 1 ;;
+  *) sed -n '2,15p' "$0"; exit 1 ;;
 esac
