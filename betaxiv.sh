@@ -9,6 +9,7 @@
 #   ./betaxiv.sh open      start if needed, then open it in your browser
 #   ./betaxiv.sh app       (macOS) build betaXiv.app, a switch you click to start / open / stop it
 #   ./betaxiv.sh phone     (macOS) show the QR code that pairs your phone (see README, "On your phone")
+# With a remote.conf (see below), betaXiv runs on another machine and these open, close and show it from here.
 # Set BETAXIV_PORT to use another port (default 8787).
 set -euo pipefail
 
@@ -16,6 +17,11 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PORT="${BETAXIV_PORT:-8787}"
 SESSION="betaxiv"
 URL="http://localhost:$PORT"
+# Remote mode: betaXiv runs on another machine (say an always-on workstation) and this one only opens it.
+# remote.conf (next to this script, not in git) holds BETAXIV_REMOTE=<ssh host> and optionally BETAXIV_REMOTE_DIR
+# (default: betaxiv, in the remote home) and BETAXIV_REMOTE_TS (its Tailscale name, for when ssh cannot reach it).
+[ -f "$DIR/remote.conf" ] && . "$DIR/remote.conf"
+REMOTE="${BETAXIV_REMOTE:-}"
 
 # Finder-launched scripts get a short PATH; add the usual install places for tmux, python and claude.
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"
@@ -51,7 +57,42 @@ start() {
 }
 
 stop() {
-  if running; then tmux kill-session -t "$SESSION"; echo "betaXiv stopped"; else echo "betaXiv is not running"; fi
+  if running; then tmux kill-session -t "$SESSION"; echo "betaXiv stopped${REMOTE:+ here (it keeps running on $REMOTE)}"; else echo "betaXiv is not running"; fi
+}
+
+# Remote mode: an SSH tunnel from localhost:$PORT to betaXiv's owner-only socket there, kept open by a loop.
+# On the same network ssh goes straight there; elsewhere through Tailscale (tailscale nc), so no VPN is needed.
+ts_cli() {
+  local b; for b in /opt/homebrew/bin/tailscale /usr/local/bin/tailscale "$HOME/.local/bin/tailscale"; do
+    [ -x "$b" ] && [ -S "$TS_DIR/tailscaled.sock" ] && { echo "$b --socket=$TS_DIR/tailscaled.sock"; return; }
+  done; return 1
+}
+tunnel() {
+  local rdir="${BETAXIV_REMOTE_DIR:-betaxiv}" via home ts
+  while true; do
+    for via in direct tailscale; do
+      local opts=(-o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes)
+      if [ "$via" = tailscale ]; then
+        ts="$(ts_cli)" && [ -n "${BETAXIV_REMOTE_TS:-}" ] || continue
+        opts+=(-o "ProxyCommand=$ts nc $BETAXIV_REMOTE_TS 22")
+      fi
+      # start betaXiv there if it is not running, and learn where its socket is
+      home="$(ssh "${opts[@]}" "$REMOTE" "cd $rdir && ./betaxiv.sh start >/dev/null 2>&1; echo \$HOME")" || continue
+      echo "$(date +%T) connected to $REMOTE ($via)"
+      ssh "${opts[@]}" -N -L "$PORT:$home/$rdir/data/betaxiv.sock" -L "$((PORT + 1)):127.0.0.1:$((PORT + 1))" "$REMOTE"
+      echo "$(date +%T) connection to $REMOTE closed ($via)"
+    done
+    sleep 5
+  done
+}
+remote_start() {
+  need tmux "Install it with: brew install tmux"
+  ts_start  # for the way through Tailscale
+  if running; then echo "betaXiv (on $REMOTE) is open at $URL"; return; fi
+  if up; then echo "Something else is already serving $URL. Stop it first, or set BETAXIV_PORT." >&2; exit 1; fi
+  tmux new-session -d -s "$SESSION" -c "$DIR" "export PATH='$PATH'; exec '$DIR/betaxiv.sh' tunnel"
+  for _ in $(seq 1 60); do up && break; sleep 0.5; done
+  if up; then echo "betaXiv (on $REMOTE) is open at $URL"; else echo "Could not reach $REMOTE yet; see ./betaxiv.sh logs" >&2; exit 1; fi
 }
 
 # macOS: compile app/betaXiv.applescript into ~/Applications/betaXiv.app (paths are baked in,
@@ -82,6 +123,15 @@ build_app() {
   echo "Built $dest (shortcut on your Desktop). Drag it to the Dock to keep it there."
 }
 
+if [ -n "$REMOTE" ]; then
+  case "${1:-status}" in
+    start|restart) [ "${1}" = restart ] && stop; remote_start; exit ;;
+    tunnel) tunnel; exit ;;
+    status) if running; then echo "betaXiv is running at $URL (on $REMOTE, through a tunnel)"; else echo "betaXiv is not open here (it runs on $REMOTE)"; fi; exit ;;
+    server-logs) ssh "$REMOTE" "cd ${BETAXIV_REMOTE_DIR:-betaxiv} && ./betaxiv.sh logs"; exit ;;
+  esac
+  start() { remote_start; }
+fi
 case "${1:-status}" in
   start) start ;;
   stop) stop ;;
@@ -92,5 +142,5 @@ case "${1:-status}" in
   open) start; open "$URL" 2>/dev/null || xdg-open "$URL" 2>/dev/null || echo "Open $URL" ;;
   app) build_app ;;
   phone) running || start; osascript -l JavaScript "$DIR/app/phone-qr.js" "$URL" "$DIR/app/icon.png" ;;
-  *) sed -n '2,11p' "$0"; exit 1 ;;
+  *) sed -n '2,13p' "$0"; exit 1 ;;
 esac
