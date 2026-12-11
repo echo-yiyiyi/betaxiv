@@ -189,6 +189,8 @@ tmux new -d -s bx-ts "tailscaled --tun=userspace-networking --socket='$D/tailsca
 
 betaXiv finds this daemon by itself; then use **Phone → Share** as above.
 
+Starting betaXiv (`./betaxiv.sh start` or betaXiv.app) also starts phone access again if you share it. betaXiv.app has a **Phone…** button that opens the QR code.
+
 The QR code holds a pairing key. A device without it gets nothing, even inside your tailnet. **Unpair all phones** makes a new key; **Stop sharing** turns `tailscale serve` off.
 
 ### Import a library

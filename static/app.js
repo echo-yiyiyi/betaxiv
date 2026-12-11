@@ -432,6 +432,7 @@ async function route() {
   hideSel();
   const im = h.match(/^#\/import\?(.*)$/);
   if (im) return runUrlImport(im[1]);
+  if (h === "#/phone") { history.replaceState(null, "", "#/"); setTimeout(() => openPhone(), 0); return route(); }
   const om = h.match(/^#\/open\?url=(.+)$/);
   if (om) return openFromUrl(decodeURIComponent(om[1]));
   const m = h.match(/^#\/abs\/(.+)$/);
@@ -1925,6 +1926,12 @@ async function openPhone(info) {
     ? `betaXiv is shared on your tailnet. <button class="btn ghost ph-small" id="ph-unserve">Stop sharing</button>`
     : `Share betaXiv on your tailnet (only your own devices can reach it). <button class="btn primary ph-small" id="ph-serve" ${ts.running ? "" : "disabled"}>Share</button>
        <div class="muted ph-note">This runs <code>tailscale serve --bg ${info.port}</code>. The first time, Tailscale may ask you to turn on HTTPS for your tailnet; follow the link it shows, then click Share again.</div>`);
+  // Tailscale is on but betaXiv is not shared yet: share it right away, the QR code is what you came for
+  if (ts.running && !ts.serving && !info.autoShared) {
+    body.innerHTML = `<p class="muted">Sharing betaXiv on your tailnet…</p>`;
+    const r = await api.post("/api/mobile/serve").catch(() => ({}));
+    return openPhone({ ...info, autoShared: true, tailscale: r.tailscale || ts, shareError: r.ok ? "" : r.error || r.output });
+  }
   const url = ts.dns ? `https://${ts.dns}/m/?k=${encodeURIComponent(info.token)}` : "";
   html += step(3, false, ts.serving && url
     ? `Scan with the iPhone camera, open the link in Safari, then tap <b>Share → Add to Home Screen</b>.
@@ -1932,14 +1939,14 @@ async function openPhone(info) {
        <div class="ph-link"><input readonly value="${esc(url)}"><button class="btn ghost ph-small" id="ph-copy">Copy</button></div>
        <div class="muted ph-note">The link pairs a device. Treat it like a password. <button class="btn ghost ph-small" id="ph-unpair">Unpair all phones</button></div>`
     : `Then scan a QR code here with your iPhone.`);
-  html += `<pre class="ph-out hidden" id="ph-out"></pre>`;
+  html += `<pre class="ph-out ${info.shareError ? "" : "hidden"}" id="ph-out">${esc(info.shareError || "")}</pre>`;
   body.className = ""; body.innerHTML = html;
   if ($("#ph-qr") && window.qrcode) { const qr = qrcode(0, "M"); qr.addData(url); qr.make(); $("#ph-qr").innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); }
   const out = (t) => { const o = $("#ph-out"); o.textContent = t; o.classList.toggle("hidden", !t); };
   const serve = async (on) => {
     out(on ? "Sharing…" : "Stopping…");
     const r = await api.post(on ? "/api/mobile/serve" : "/api/mobile/unserve");
-    await openPhone({ ...info, tailscale: r.tailscale || ts });
+    await openPhone({ ...info, autoShared: true, tailscale: r.tailscale || ts });
     if (!r.ok) out(r.error || r.output || "tailscale serve failed");
   };
   $("#ph-serve") && ($("#ph-serve").onclick = () => serve(true));

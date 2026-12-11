@@ -977,7 +977,14 @@ def tailscale_info(port):
     return info
 
 
+SHARE_FLAG = os.path.join(DATA, "mobile_shared")  # present while you want the phone to reach betaXiv
+
+
 def tailscale_serve(port, on=True):
+    if on:
+        open(SHARE_FLAG, "w").close()
+    elif os.path.exists(SHARE_FLAG):
+        os.remove(SHARE_FLAG)
     b = tailscale_bin()
     if not b:
         return {"ok": False, "error": "Tailscale is not installed"}
@@ -1748,6 +1755,18 @@ def main():
                 print("discover failed:", e)
     threading.Thread(target=auto_discover, daemon=True).start()
     threading.Thread(target=lambda: [probe_model(m) for m in MODE_MODEL], daemon=True).start()
+    def phone_share():  # starting betaXiv starts phone access again, if you share it
+        for _ in range(12):  # Tailscale may still be starting
+            if not os.path.exists(SHARE_FLAG):
+                return
+            ts = tailscale_info(port)
+            if ts.get("serving"):
+                return print("Phone: shared at https://%s/m/" % ts["dns"])
+            if ts.get("running"):
+                r = tailscale_serve(port, True)
+                return print("Phone: shared at https://%s/m/" % ts["dns"] if r.get("ok") else "Phone: sharing failed: %s" % (r.get("output") or r.get("error")))
+            time.sleep(5)
+    threading.Thread(target=phone_share, daemon=True).start()
     global WEB_PORT, READER_ORIGINS
     READER_ORIGINS = ["http://localhost:%d" % port, "http://127.0.0.1:%d" % port]
     try:  # saved web pages are shown live from the next port (another origin)
