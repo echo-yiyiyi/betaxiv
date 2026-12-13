@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import secrets
 import shutil
+import glob
 import json
 import os
 import re
@@ -1118,6 +1119,13 @@ LOCAL_BUDGET = (
 )
 
 
+def session_here(sid):
+    """Whether Claude Code on this machine has this conversation (sessions stay on the machine that ran them)."""
+    root = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    sid = re.sub(r"[^\w-]", "", str(sid))
+    return bool(sid) and bool(glob.glob(os.path.join(root, "projects", "*", sid + ".jsonl")))
+
+
 def claude_cmd(system, session_id=None, model=None, add_dirs=()):
     if OFFLINE:
         system += LOCAL_BUDGET % LOCAL_CONTEXT
@@ -2154,6 +2162,11 @@ class Handler(SimpleHTTPRequestHandler):
             k = max(0, min(body["edit_index"], len(chat["messages"])))
             chat["messages"] = chat["messages"][:k]
             chat["session_id"] = None
+        elif chat.get("session_id") and not session_here(chat["session_id"]):
+            # the chat began on another machine (the server, or the Mac in local mode): its Claude Code session is
+            # not here, so start one here and tell it what was said
+            chat["session_id"] = None
+        if not chat.get("session_id") and chat["messages"]:
             turns = []
             for m in chat["messages"]:
                 t = (m.get("text") or "").strip()
