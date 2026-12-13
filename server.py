@@ -82,14 +82,17 @@ TRANSLATE_MODEL = os.environ.get("BETAXIV_TRANSLATE_MODEL", "haiku")  # small an
 
 
 # ----------------------------------------------------------------- offline (no network)
-# With --offline, betaXiv runs on this computer without Claude: you read the PDFs you have here, and
-# Translate uses a translation model on this computer (Tencent's Hy-MT3, through llama.cpp's llama-server).
-# The model starts on the first translation and stops after a while unused, so it only takes memory when needed.
+# With --offline, betaXiv runs on this computer with no network. Claude Code is called just as online, but
+# pointed at a model on this computer (MiniCPM5, through llama.cpp's llama-server, which speaks the same
+# API), so chat, Explain, Overview and Translate all work, reading the paper with the same tools.
+# The model starts with the first request (or at once in local mode) and stops after a while unused.
 OFFLINE = "--offline" in sys.argv or os.environ.get("BETAXIV_OFFLINE") == "1"
-OFFLINE_MSG = "You're offline: this needs Claude, so the network. Translate works offline, with the model on this computer."
 MODELS_DIR = os.path.expanduser("~/Library/Application Support/betaxiv/models" if sys.platform == "darwin"
                                 else "~/.local/share/betaxiv/models")
-LOCAL_MODEL = os.environ.get("BETAXIV_LOCAL_MODEL") or os.path.join(MODELS_DIR, "Hy-MT3-7B-Q8_0.gguf")
+LOCAL_MODEL = os.environ.get("BETAXIV_LOCAL_MODEL") or os.path.join(MODELS_DIR, "MiniCPM5-15B-A2.5B-Q4_K_M.gguf")
+LOCAL_LABEL = os.environ.get("BETAXIV_LOCAL_LABEL") or ("MiniCPM5 15B" if "MiniCPM5-15B" in LOCAL_MODEL
+                                                        else os.path.basename(LOCAL_MODEL).rsplit(".", 1)[0])
+LOCAL_CONTEXT = int(os.environ.get("BETAXIV_LOCAL_CONTEXT") or 65536)  # room for a whole paper and the chat
 LOCAL_MODEL_PORT = int(os.environ.get("BETAXIV_LOCAL_MODEL_PORT") or 8790)
 LOCAL_MODEL_IDLE = 600  # seconds unused before the model is stopped again
 WARM = "--warm" in sys.argv  # local mode: the model loads at once and stays loaded until betaXiv stops
@@ -398,8 +401,11 @@ def sync_up(base="http://localhost:8787"):
         os.rmdir(lock)
 
 
+_children = set()  # Claude Code runs in progress
+
+
 def local_model_url():
-    """The local translation model's address, starting it if needed (a few seconds the first time)."""
+    """The local model's address, starting it if needed (a few seconds the first time)."""
     with _local_lock:
         _local["used"] = time.time()
         p = _local["proc"]
@@ -408,18 +414,20 @@ def local_model_url():
         exe = shutil.which("llama-server") or next((b for b in ("/opt/homebrew/bin/llama-server", "/usr/local/bin/llama-server")
                                                      if os.path.exists(b)), None)
         if not exe:
-            raise RuntimeError("Offline translation needs llama.cpp (brew install llama.cpp); see the README, \"Offline\".")
+            raise RuntimeError("Offline, betaXiv needs llama.cpp (brew install llama.cpp); see the README, \"Offline\".")
         if not os.path.exists(LOCAL_MODEL):
-            raise RuntimeError("The offline translation model is not downloaded yet; see the README, \"Offline\".")
+            raise RuntimeError("The offline model is not downloaded yet: ./betaxiv.sh offline-setup (README, \"Offline\").")
         _local["state"] = "loading"
         _local["proc"] = subprocess.Popen(
-            [exe, "-m", LOCAL_MODEL, "--host", "127.0.0.1", "--port", str(LOCAL_MODEL_PORT), "-c", "8192", "-ngl", "99", "--jinja"],
+            [exe, "-m", LOCAL_MODEL, "--host", "127.0.0.1", "--port", str(LOCAL_MODEL_PORT), "-c", str(LOCAL_CONTEXT),
+             # one request at a time and a compact context cache, so the model and a long paper fit a 24 GB Mac
+             "-np", "1", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-ngl", "99", "--jinja"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         url = "http://127.0.0.1:%d" % LOCAL_MODEL_PORT
         for _ in range(240):  # loading takes a few seconds
             if _local["proc"].poll() is not None:
                 _local["state"] = "failed"
-                raise RuntimeError("The offline translation model did not start.")
+                raise RuntimeError("The offline model did not start (not enough free memory?).")
             try:
                 with urllib.request.urlopen(url + "/health", timeout=2) as r:
                     if r.status == 200:
@@ -434,6 +442,9 @@ def local_model_url():
 
 
 def stop_local_model(*_):
+    for c in list(_children):  # a chat still running would keep the model busy after betaXiv stops
+        if c.poll() is None:
+            c.kill()
     p = _local["proc"]
     if p and p.poll() is None:
         p.terminate()
@@ -463,26 +474,36 @@ def _stop_local_model_when_idle():
                 return
 
 
-def translate_local(text, lang, context):
-    """Translate with the model on this computer, using the prompts its makers recommend."""
-    if context and context.strip() != text:
-        prompt = ("[Background Information]\n%s\n\nPlease translate the following text into %s, taking the provided "
-                  "background information into consideration. Only output the translated result without any additional "
-                  "explanation.\n\n[Source Text]\n%s" % (context, lang, text))
-    else:
-        prompt = ("Translate the following text into %s. Note that you should only output the translated result without "
-                  "any additional explanation:\n\n%s" % (lang, text))
-    body = json.dumps({"messages": [{"role": "user", "content": prompt}], "temperature": 0.7, "top_p": 0.6, "top_k": 20,
-                       "repeat_penalty": 1.05, "max_tokens": 1024}).encode()
-    req = urllib.request.Request(local_model_url() + "/v1/chat/completions", data=body, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=120) as r:
-        out = json.load(r)["choices"][0]["message"]["content"]
+def claude_env():
+    """The environment for a Claude Code run: as it is online; offline, pointed at the model on this computer."""
+    if not OFFLINE:
+        return None
+    url = local_model_url()
     with _local_lock:
         _local["used"] = time.time()
-    out = re.sub(r"<think>.*?</think>", "", out, flags=re.S).strip().strip('"“”「」').strip()
-    if not out:
-        raise RuntimeError("the offline model returned nothing")
-    return out[:2000]
+    env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")}
+    # no claude.ai connectors: their tools would be sent with every turn and fill the local model's context
+    env.update({"ANTHROPIC_BASE_URL": url, "ANTHROPIC_AUTH_TOKEN": "local", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+                "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+                # the local model's real window, so Claude Code compacts in time and reads a long paper in parts
+                "CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(LOCAL_CONTEXT), "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "80",
+                "CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS": "8000",
+                "DISABLE_TELEMETRY": "1", "DISABLE_AUTOUPDATER": "1", "DISABLE_ERROR_REPORTING": "1"})
+    return env
+
+
+def local_cmd(cmd):
+    """Offline, name the local model in place of a Claude model: Claude Code then uses the window set above."""
+    if not OFFLINE:
+        return cmd
+    name = "local-" + os.path.basename(LOCAL_MODEL).rsplit(".", 1)[0].lower()
+    cmd = list(cmd)
+    if "--model" not in cmd:
+        cmd[1:1] = ["--model", name]
+    for i, a in enumerate(cmd[:-1]):
+        if a == "--model":
+            cmd[i + 1] = name
+    return cmd
 
 
 def translate(text, lang="Chinese", context=""):
@@ -490,8 +511,6 @@ def translate(text, lang="Chinese", context=""):
     text = re.sub(r"\s+", " ", text).strip()[:1500]
     lang = re.sub(r"[^\w \-()]", "", lang)[:40] or "Chinese"
     context = re.sub(r"\s+", " ", context).strip()[:600]
-    if OFFLINE:
-        return translate_local(text, lang, context)
     short = len(text.split()) <= 4
     think = False  # the model writes a paraphrase first, then the translation on the last line
     if short and context:
@@ -525,9 +544,11 @@ def translate(text, lang="Chinese", context=""):
     cmd = [CLAUDE_BIN, "-p", "--output-format", "text", "--model", TRANSLATE_MODEL,
            "--system-prompt", "You are a translator for a reader. You reply in exactly the format asked, with no preamble, "
            "labels, quotes or extra explanation.",
-           "--disallowedTools", "Bash", "Edit", "Write", "Read", "Glob", "Grep", "WebFetch", "WebSearch", "NotebookEdit", "Task",
-           "--", prompt]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=90, cwd=DATA, stdin=subprocess.DEVNULL)
+           "--disallowedTools", "Bash", "Edit", "Write", "Read", "Glob", "Grep", "WebFetch", "WebSearch", "NotebookEdit", "Task"]
+    if OFFLINE:
+        cmd += ["--tools", "", "--strict-mcp-config"]  # a translation needs none, and a short prompt is read faster
+    r = subprocess.run(local_cmd(cmd) + ["--", prompt], capture_output=True, text=True, timeout=180 if OFFLINE else 90, cwd=DATA,
+                       stdin=subprocess.DEVNULL, env=claude_env())
     out = r.stdout.strip()
     if r.returncode != 0 or not out:
         raise RuntimeError((r.stderr or out or "translation failed").strip()[:300])
@@ -1088,7 +1109,18 @@ def check_skim(pid, items):
     return out
 
 
+# Offline the model is small and remembers about 64K tokens, less than a long paper: it must read sparingly
+LOCAL_BUDGET = (
+    "\n\nYou run on a small model on this computer, with a short memory (about %d tokens), and the paper may be "
+    "longer than that. Never read the whole of paper.txt. Grep it for one to three key terms (with a few lines of "
+    "context), Read only the line ranges you need (offset and limit, at most 150 lines each), use at most six tool "
+    "calls in all, then answer from what you found."
+)
+
+
 def claude_cmd(system, session_id=None, model=None, add_dirs=()):
+    if OFFLINE:
+        system += LOCAL_BUDGET % LOCAL_CONTEXT
     cmd = [
         CLAUDE_BIN, "-p",
         "--output-format", "stream-json", "--verbose", "--include-partial-messages",
@@ -1098,6 +1130,8 @@ def claude_cmd(system, session_id=None, model=None, add_dirs=()):
     ]
     if model or CLAUDE_MODEL:
         cmd += ["--model", model or CLAUDE_MODEL]
+    if OFFLINE:  # the local model reads every tool's description on each turn: send only the three it may use
+        cmd += ["--tools", "Read,Glob,Grep", "--strict-mcp-config"]
     for extra in add_dirs:
         cmd += ["--add-dir", extra]
     if session_id:
@@ -1122,11 +1156,14 @@ def run_claude_stream(pid, prompt, system, session_id=None, model=None, add_dirs
 def stream_cmd(cmd, cwd, on_start=None):
     """Run a `claude -p --output-format stream-json --include-partial-messages` command and yield its events.
     If the caller stops early (the reader pressed Stop or went away), the process is ended."""
-    if OFFLINE:
-        yield ("error", OFFLINE_MSG)
+    try:
+        env = claude_env()  # offline: the model on this computer
+    except RuntimeError as e:
+        yield ("error", str(e))
         return
-    proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                            text=True, bufsize=1)
+    proc = subprocess.Popen(local_cmd(cmd), cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                            text=True, bufsize=1, env=env)
+    _children.add(proc)
     if on_start:
         on_start(proc)
     try:
@@ -1135,6 +1172,7 @@ def stream_cmd(cmd, cwd, on_start=None):
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+        _children.discard(proc)
 
 
 def _stream_events(proc):
@@ -1199,6 +1237,8 @@ def webchat_cmd(body):
     cmd = [CLAUDE_BIN, "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
            "--model", EXPLAIN_MODEL, "--system-prompt", system,
            "--disallowedTools", "Bash", "Edit", "Write", "Read", "Glob", "Grep", "WebFetch", "WebSearch", "NotebookEdit", "Task"]
+    if OFFLINE:
+        cmd += ["--tools", "", "--strict-mcp-config"]
     if sid:
         cmd += ["--resume", sid]
     return cmd + ["--", "\n\n".join(parts)]
@@ -1567,8 +1607,9 @@ class Handler(SimpleHTTPRequestHandler):
             if path == "/api/status":
                 return self.send_json({"offline": OFFLINE, "model": model_state() if OFFLINE else "off"})
             if path == "/api/models":
-                if OFFLINE:
-                    return self.send_json({})
+                if OFFLINE:  # every choice is the model on this computer
+                    return self.send_json({m: {"id": os.path.basename(LOCAL_MODEL), "label": LOCAL_LABEL + " · on this Mac"}
+                                           for m in MODE_MODEL})
                 for m in MODE_MODEL:
                     if m not in _models:
                         probe_model(m)
@@ -2315,7 +2356,7 @@ def main():
     global HTTP_PORT
     HTTP_PORT = port
     if OFFLINE:
-        print("Offline: reading the PDFs on this computer; Translate uses the model on this computer")
+        print("Offline: Claude Code runs with %s on this computer" % LOCAL_LABEL)
         import atexit, signal
         atexit.register(stop_local_model)  # never leave the model running behind betaXiv
         for sig in (signal.SIGTERM, signal.SIGHUP):
@@ -2324,9 +2365,9 @@ def main():
             def warm():
                 try:
                     local_model_url()
-                    print("Translation model loaded")
+                    print("%s loaded" % LOCAL_LABEL)
                 except Exception as e:
-                    print("translation model failed to load:", e)
+                    print("%s failed to load: %s" % (LOCAL_LABEL, e))
             threading.Thread(target=warm, daemon=True).start()
     elif not load_db()["papers"]:
         try:

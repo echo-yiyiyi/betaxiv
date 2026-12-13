@@ -2097,7 +2097,7 @@ route();
       document.body.classList.toggle("is-offline", !!now);  // everything here is offline: no need to mark it
       if (now) {
         pill.textContent = "Offline";
-        pill.title = "Offline: you're reading on this Mac. Translate uses the model on this Mac; chat, Overview and Explain need the network. Use Upload PDF to open a PDF from this Mac.";
+        pill.title = "Offline: you're reading on this Mac, with MiniCPM5 on this Mac in place of Claude (weaker answers). Use Upload PDF to open a PDF from this Mac.";
         pill.classList.remove("hidden");
       }
     } else if (now !== was) {

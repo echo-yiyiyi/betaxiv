@@ -13,7 +13,7 @@
 #   ./betaxiv.sh claude-signin   a long-lived Claude sign-in for a server that is always on (server-signin: on that machine)
 #   ./betaxiv.sh server-status | server-start | server-restart | server-stop | server-update | server-logs   act on that machine.
 #   ./betaxiv.sh offline-setup   (macOS) let this Mac read and translate with no network (see README, "Offline")
-#   ./betaxiv.sh local-on | local-off | local-status   local mode: betaXiv and its translation model run on this Mac
+#   ./betaxiv.sh local-on | local-off | local-status   local mode: betaXiv and a local model run on this Mac
 # Set BETAXIV_PORT to use another port (default 8787).
 set -euo pipefail
 
@@ -109,23 +109,23 @@ reachable() {
   done; return 1
 }
 offline_setup() {
-  local model="${BETAXIV_LOCAL_MODEL:-$HOME/Library/Application Support/betaxiv/models/Hy-MT3-7B-Q8_0.gguf}"
+  local model="${BETAXIV_LOCAL_MODEL:-$HOME/Library/Application Support/betaxiv/models/MiniCPM5-15B-A2.5B-Q4_K_M.gguf}"
   command -v llama-server >/dev/null || { need brew "Install Homebrew from https://brew.sh first"; brew install llama.cpp; }
   if [ ! -s "$model" ]; then
-    echo "Downloading the translation model, Tencent's Hy-MT3-7B (about 8.7 GB)…"
+    echo "Downloading the local model, OpenBMB's MiniCPM5-15B-A2.5B (4-bit, about 9.1 GB)…"
     mkdir -p "$(dirname "$model")"
-    curl -fL --retry 3 -C - -o "$model.part" "https://huggingface.co/tencent/Hy-MT3-7B-GGUF/resolve/main/Hy-MT3-7B-Q8_0.gguf"
+    curl -fL --retry 3 -C - -o "$model.part" "https://huggingface.co/openbmb/MiniCPM5-15B-A2.5B-GGUF/resolve/main/MiniCPM5-15B-A2.5B-Q4_K_M.gguf"
     mv "$model.part" "$model"
   fi
   python3 "$DIR/server.py" --prefetch
-  echo "Ready: with no network, betaXiv runs on this Mac by itself (PDFs you upload here, and Translate)."
+  echo "Ready: with no network, betaXiv runs on this Mac by itself, with MiniCPM5 in place of Claude."
 }
 # Local mode and your library, kept in step (README, "Offline"): while the Mac is connected to the server, every
 # 10 minutes it sends what you did in local mode and copies the papers marked Available offline. One loop at a time.
 sync_when_connected() {
   local pidf="$DIR/data/sync.pid"
   mkdir -p "$DIR/data"
-  [ -f "$pidf" ] && kill "$(cat "$pidf")" 2>/dev/null
+  [ -f "$pidf" ] && kill "$(cat "$pidf")" 2>/dev/null || true
   ( for _ in $(seq 1 30); do up && break; sleep 1; done
     while up; do
       { echo "$(date '+%F %T')"; python3 "$DIR/server.py" --sync; } >>"$DIR/data/sync.log" 2>&1
@@ -181,16 +181,16 @@ local_start() {
   tmux new-session -d -s "$SESSION" -c "$DIR" "export PATH='$PATH'; exec python3 -u server.py --port $PORT --offline --warm"
   for _ in $(seq 1 40); do up && break; sleep 0.5; done
   up || { echo "betaXiv did not start; see ./betaxiv.sh logs" >&2; exit 1; }
-  echo "Loading the translation model…"
+  echo "Loading the local model…"
   local st=""
   for _ in $(seq 1 120); do  # about 10 s, longer the first time
     st="$(curl -s "$URL/api/status" | sed -n 's/.*"model": *"\([a-z]*\)".*/\1/p')"
     case "$st" in ready|failed|missing) break ;; esac; sleep 0.5
   done
   case "$st" in
-    ready) echo "betaXiv runs on this Mac (local mode) at $URL, translation model loaded" ;;
-    missing) echo "betaXiv runs on this Mac (local mode), but the translation model isn't downloaded: ./betaxiv.sh offline-setup" ;;
-    *) echo "betaXiv runs on this Mac (local mode), but the translation model did not load (is llama.cpp installed? ./betaxiv.sh offline-setup)" ;;
+    ready) echo "betaXiv runs on this Mac (local mode) at $URL, local model loaded" ;;
+    missing) echo "betaXiv runs on this Mac (local mode), but the local model isn't downloaded: ./betaxiv.sh offline-setup" ;;
+    *) echo "betaXiv runs on this Mac (local mode), but the local model did not load (is llama.cpp installed? ./betaxiv.sh offline-setup)" ;;
   esac
 }
 remote_start() {
@@ -304,7 +304,7 @@ case "${1:-status}" in
             if [ -n "$REMOTE" ] && ! local_mode && online; then  # last chance to get the newest offline papers
               python3 "$DIR/server.py" --sync || echo "(Some papers could not be copied; local mode has what is here.)"
             fi
-            [ -f "$DIR/data/sync.pid" ] && kill "$(cat "$DIR/data/sync.pid")" 2>/dev/null
+            [ -f "$DIR/data/sync.pid" ] && kill "$(cat "$DIR/data/sync.pid")" 2>/dev/null || true
             touch "$LOCAL_FLAG"; running && tmux kill-session -t "$SESSION"; sleep 1; local_start ;;
   local-off) rm -f "$LOCAL_FLAG"; running && tmux kill-session -t "$SESSION"; sleep 1
              if [ -z "$REMOTE" ]; then echo "Local mode off"; exit; fi

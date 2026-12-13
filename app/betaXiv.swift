@@ -21,7 +21,7 @@ final class Model: ObservableObject {
     @Published var problem: String?   // what went wrong last
     @Published var phone: Phone?
     @Published var log = ""
-    @Published var local = false       // local mode: betaXiv and its translation model run on this Mac
+    @Published var local = false       // local mode: betaXiv and a local model run on this Mac
     @Published var localModel = ""     // the model's state then: loading, ready, failed, missing
     private var hostKnown = false
 
@@ -109,7 +109,7 @@ final class Model: ObservableObject {
     func offlineHere() async -> Bool { await status()?["offline"] as? Bool ?? false }
 
     func setLocal(_ on: Bool) {
-        act(on ? "Starting local mode and loading the translation model…" : "Leaving local mode…",
+        act(on ? "Starting local mode and loading the local model…" : "Leaving local mode…",
             [on ? "local-on" : "local-off"])
     }
 
@@ -235,10 +235,10 @@ struct Panel: View {
         case .offline:
             if !m.local { return "Can't reach \(m.place). Translate uses the model on this Mac." }
             switch m.localModel {
-            case "ready": return "Translation model loaded"
-            case "loading": return "Loading the translation model…"
-            case "missing": return "Translation model not downloaded: run ./betaxiv.sh offline-setup"
-            default: return "Translation model not loaded"
+            case "ready": return "MiniCPM5 loaded"
+            case "loading": return "Loading MiniCPM5…"
+            case "missing": return "Local model not downloaded: run ./betaxiv.sh offline-setup"
+            default: return "Local model not loaded"
             }
         case .checking: return ""
         }
@@ -337,8 +337,8 @@ struct Panel: View {
             .toggleStyle(.switch)
             .disabled(m.busy != nil)
             Text(m.local
-                 ? "betaXiv and the translation model run on this Mac. Turn it off to go back to \(m.host)."
-                 : "For no network: betaXiv runs on this Mac with the translation model loaded (about 4 GB of memory). You read PDFs from this Mac; chat and Overview need the network.")
+                 ? "betaXiv and MiniCPM5 run on this Mac. Turn it off to go back to \(m.host)."
+                 : "For no network: betaXiv runs on this Mac with MiniCPM5 in place of Claude (about 10 GB of memory). Chat, Explain and Translate work; answers are weaker than Claude's.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 4)
