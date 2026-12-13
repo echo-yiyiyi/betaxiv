@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "betaXiv",
-  "version": "1.2.0",
+  "version": "1.3.1",
   "description": "Highlight, take notes, translate and explain on any web page, and open arXiv papers in your local betaXiv reader.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwJGeR1VJ5EPeSSqDWIZ6cjnS+uVFSmkbqt4IqNe+O7GXdWKbc92YCE3zOqJBIFa9EWUEJ4xp2URthKBs9+lXd5SV5k9kBoC/vqHCGRT1kzOdTAPJOsY3FsRrEUsFfiV8lD8DKWki1CEQhdsc7F3xrogVDgEwhxLxjtI5j1dHK1XzwYWZd7LqnZ3hWE9hQZOXlNAeorjFBEtuKPnLNwfiEnZIRIUuRw568/sP1ks/u2MjNezYsgKFMTpZQEuJH0S+EUgpV8qBS7L4JZFKByaz65QFc19FVdDiKZRUdxrHkCWqYq/jgD1AUhohCrIpR0eyIESBO/aKXNOnjdWJYQiIqwIDAQAB",
   "icons": {

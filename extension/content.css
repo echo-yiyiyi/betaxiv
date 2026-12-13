@@ -9,5 +9,19 @@
 }
 .betaxiv-open:hover { transform: translateY(-1px); box-shadow: 0 6px 20px rgba(22, 104, 176, .45), 0 1px 3px rgba(0, 0, 0, .15); }
 .betaxiv-open img { width: 24px; height: 24px; border-radius: 6px; background: #fff; }
-.betaxiv-link { font-weight: 600; }
-@media print { .betaxiv-open { display: none; } }
+/* the card at the top of arXiv's right-hand column */
+.betaxiv-card {
+  display: flex; flex-direction: column; gap: 8px; padding: .5em 1em; border-bottom: 3px solid #ddd;
+  font-family: inherit; font-size: 13px; line-height: 1.4; color: #222;
+}
+.betaxiv-card .bx-title { display: flex; align-items: center; gap: 7px; font-size: 1.4em; font-weight: 700; color: #1670a6; }
+.betaxiv-card .bx-title img { width: 18px; height: 18px; border-radius: 4px; }
+.betaxiv-card .bx-go, .betaxiv-card .bx-pill {
+  display: flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box; width: 100%; height: 32px;
+  padding: 0 12px; border-radius: 999px; font: inherit; font-weight: 500;
+}
+.betaxiv-card .bx-go { border: 0; background: #1670a6; color: #fff; cursor: pointer; }
+.betaxiv-card .bx-go:hover { background: #125d8a; }
+.betaxiv-card .bx-pill { border: 1px solid #ddd; color: #222; }
+.betaxiv-card.bx-off .bx-pill { color: #a15c00; }
+@media print { .betaxiv-open, .betaxiv-card { display: none; } }
