@@ -25,7 +25,9 @@
 }
 .betaxiv-card .bx-go { flex: 1; border-color: #1670a6; background: #1670a6; color: #fff; font-weight: 600; }
 .betaxiv-card .bx-go:hover { border-color: #125d8a; background: #125d8a; }
-.betaxiv-card .bx-save { flex: none; font-weight: 500; }
+.betaxiv-card .bx-save { flex: none; width: 40px; padding: 0; }
+.betaxiv-card .bx-save svg { width: 16px; height: 16px; }
+.betaxiv-card .bx-save.bx-err { color: #a33; border-color: #e3b4b4; }
 .betaxiv-card .bx-save:hover { background: #f4f4f4; }
 .betaxiv-card .bx-save.on { color: #1670a6; border-color: #a9cbe0; }
 .betaxiv-card .bx-save:disabled { cursor: default; opacity: .7; }

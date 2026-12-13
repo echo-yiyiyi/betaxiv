@@ -28,7 +28,7 @@
   const star = (on) => `<svg viewBox="0 0 24 24" width="14" height="14" fill="${on ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 3h12v18l-6-4-6 4z"/></svg>`;
   card.innerHTML = `<div class="bx-title"><img alt="" src="${icon}">betaXiv</div>
     <div class="bx-row"><button class="bx-go" type="button"><span>Open in betaXiv</span></button>
-    <button class="bx-save" type="button" disabled>${star(false)}<span>Bookmark</span></button></div>
+    <button class="bx-save" type="button" disabled aria-label="Bookmark" title="Bookmark this paper in betaXiv">${star(false)}</button></div>
     <div class="bx-menu" hidden></div>`;
   card.querySelector(".bx-go").onclick = () => open(false);
   column.prepend(card);
@@ -47,7 +47,7 @@
     go.querySelector("span").textContent = page ? `Continue p.${page}` : "Open in betaXiv";
     const on = !!(b.known && b.library && b.bookmarked);
     save.classList.toggle("on", on);
-    save.innerHTML = `${star(on)}<span>${on ? "Saved" : "Bookmark"}</span>`;
+    save.innerHTML = star(on);  // icon only: the row is narrow
     save.title = on ? (b.folders?.length ? "In " + b.folders.join(", ") : "Bookmarked") + ": click to choose folders" : "Bookmark this paper in betaXiv";
     save.disabled = false;
   };
@@ -75,11 +75,11 @@
       menu.hidden = true; render();
     };
   };
-  const fail = (e) => { save.title = e.message; save.querySelector("span").textContent = "Try again"; save.disabled = false; };
+  const fail = (e) => { save.title = e.message + " (click to try again)"; save.classList.add("bx-err"); save.disabled = false; };
   save.onclick = async () => {
     if (!menu.hidden) { menu.hidden = true; return; }
     if (!(b.known && b.library && b.bookmarked)) {
-      save.disabled = true; save.querySelector("span").textContent = "Saving…";
+      save.disabled = true; save.classList.remove("bx-err"); save.title = "Saving…";
       try { b = await ask("save", { body: { bookmarked: true } }); } catch (e) { return fail(e); }
       render();
     }
@@ -88,6 +88,6 @@
   document.addEventListener("click", (e) => { if (!card.contains(e.target)) menu.hidden = true; });
 
   try { b = await ask("brief"); render(); } catch (e) {
-    card.classList.add("bx-off"); save.querySelector("span").textContent = "Offline"; save.title = e.message;
+    card.classList.add("bx-off"); save.title = e.message;
   }
 })();
