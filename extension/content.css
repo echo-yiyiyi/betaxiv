@@ -11,17 +11,19 @@
 .betaxiv-open img { width: 24px; height: 24px; border-radius: 6px; background: #fff; }
 /* the card at the top of arXiv's right-hand column */
 .betaxiv-card {
-  display: flex; flex-direction: column; gap: 8px; padding: .5em 1em; border-bottom: 3px solid #ddd;
-  font-family: inherit; font-size: 13px; line-height: 1.4; color: #222;
+  margin: 0; padding: .5em 1em; border-left: 5.5px solid #ddd; border-bottom: 3px solid #ddd; background: #fff;
+  font-size: 15.84px; color: #000;
 }
-.betaxiv-card .bx-title { display: flex; align-items: center; gap: 7px; font-size: 1.4em; font-weight: 700; color: #1670a6; }
-.betaxiv-card .bx-title img { width: 18px; height: 18px; border-radius: 4px; }
-.betaxiv-card .bx-go, .betaxiv-card .bx-pill {
-  display: flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box; width: 100%; height: 32px;
-  padding: 0 12px; border-radius: 999px; font: inherit; font-weight: 500;
+.betaxiv-card .bx-title { display: flex; align-items: center; gap: 7px; margin: 2px 0 8px; font-size: 18.2px; font-weight: 700; color: #1670a6; }
+.betaxiv-card .bx-title img { width: 20px; height: 20px; border-radius: 4px; }
+.betaxiv-card .bx-row { display: flex; gap: 8px; margin-bottom: 4px; }
+.betaxiv-card .bx-go, .betaxiv-card .bx-state {
+  display: flex; align-items: center; justify-content: center; box-sizing: border-box; height: 32px; margin: 0;
+  padding: 0 12px; border: 1px solid #000; border-radius: 999px; background: #fff; color: #000;
+  font: inherit; font-size: 13px; white-space: nowrap;
 }
-.betaxiv-card .bx-go { border: 0; background: #1670a6; color: #fff; cursor: pointer; }
-.betaxiv-card .bx-go:hover { background: #125d8a; }
-.betaxiv-card .bx-pill { border: 1px solid #ddd; color: #222; }
-.betaxiv-card.bx-off .bx-pill { color: #a15c00; }
+.betaxiv-card .bx-go { flex: 1; border-color: #1670a6; background: #1670a6; color: #fff; cursor: pointer; font-weight: 600; }
+.betaxiv-card .bx-go:hover { border-color: #125d8a; background: #125d8a; }
+.betaxiv-card .bx-state { flex: none; border-color: #ddd; }
+.betaxiv-card.bx-off .bx-state { color: #a15c00; }
 @media print { .betaxiv-open, .betaxiv-card { display: none; } }

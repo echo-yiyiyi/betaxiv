@@ -24,25 +24,23 @@
 
   const card = document.createElement("div");
   card.className = "betaxiv-card";
-  // laid out like the other boxes in arXiv's sidebar: a title, one wide button, then a row of small ones
-  const ext = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>`;
-  const book = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/></svg>`;
-  card.innerHTML = `<div class="bx-title"><img alt="" src="${icon}">betaXiv</div>
-    <button class="bx-go" type="button">${ext}<span>Open in betaXiv</span></button>
-    <div class="bx-pill">${book}<span class="bx-state">…</span></div>`;
+  // laid out like the other boxes in arXiv's sidebar: a title with the logo, then one row of buttons
+  card.innerHTML = `<div class="bx-title"><img alt="" src="${icon}">betaXiv</div><div class="bx-row"><button class="bx-go" type="button"><span>Open in betaXiv</span></button>
+    <span class="bx-state">…</span></div>`;
   card.querySelector(".bx-go").onclick = () => open(false);
   column.prepend(card);
 
   // what your betaXiv knows about this paper (asked through the extension's background; nothing is changed)
   const id = (location.pathname.match(/^\/abs\/(.+?)(?:v\d+)?$/) || [])[1];
   const state = card.querySelector(".bx-state"), go = card.querySelector(".bx-go");
-  if (!id) { state.textContent = "Your own reader"; return; }
+  const show = (word, full) => { state.textContent = word; state.title = full; };
+  if (!id) return show("Yours", "Your own reader");
   const r = await chrome.runtime.sendMessage({ type: "bx", op: "brief", id }).catch(() => null);
-  if (!r?.ok) { state.textContent = "betaXiv isn't running"; card.classList.add("bx-off"); return; }
+  if (!r?.ok) { card.classList.add("bx-off"); return show("Off", "betaXiv isn't running"); }
   const b = r.data || {};
   const page = b.position && (b.position.page > 1 || b.position.frac > 0.05) ? b.position.page : 0;
   const status = { reading: "Reading", read: "Read", "to-read": "To read" }[b.status] || "";
-  if (!b.known || !b.library) state.textContent = "Not in your library yet";
-  else state.textContent = [status || (b.bookmarked ? "Saved" : "In your library"), page && `page ${page}`].filter(Boolean).join(" · ");
-  if (page) go.querySelector("span").textContent = `Continue at p.${page}`;
+  if (!b.known || !b.library) show("New", "Not in your library yet");
+  else show(status || "Saved", [status || (b.bookmarked ? "Saved" : "In your library"), page && `page ${page}`].filter(Boolean).join(" · "));
+  if (page) go.querySelector("span").textContent = `Continue p.${page}`;
 })();
