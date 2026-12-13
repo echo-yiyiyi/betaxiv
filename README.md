@@ -118,6 +118,7 @@ Some write-ups are only a blog post or a project page, with no arXiv paper. Past
 
 ### Read a paper
 Click a paper to open the reader.
+- **⌘F / Ctrl+F** in the PDF finds text across the whole paper: ↵ / ⇧↵ step through the matches, Esc closes.
 - **Abstract / Paper** switch (**Abstract / Web / PDF** for saved web pages):
   - The Abstract view shows the AI overview (a blog-style write-up with figures and formulas), the table of contents and similar papers.
   - The Paper view is the PDF.

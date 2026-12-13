@@ -555,3 +555,10 @@ kbd { font: 11px Inter; border: 1px solid var(--border); border-radius: 4px; pad
 .offline-pill.changed { border-color: #1670a6; background: #e8f3fa; color: #1670a6; }
 .offchip { display: inline-flex; align-items: center; padding: 0 7px; border-radius: 999px; background: #e9f3f8; color: #1670a6; font-size: 12px; }
 body.is-offline #offl, body.is-offline .offchip { display: none; }
+/* find in the paper (⌘F) */
+.findbar { position: absolute; top: 52px; right: 18px; z-index: 12; display: flex; align-items: center; gap: 2px; padding: 4px 4px 4px 10px;
+  background: var(--bg, #fff); border: 1px solid var(--line, #e4e4e7); border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.14); }
+.findbar input { width: 190px; border: 0; outline: 0; background: none; font: inherit; font-size: 13.5px; }
+.findbar #find-n { min-width: 58px; color: var(--muted, #71717a); font-size: 12px; text-align: right; margin-right: 4px; white-space: nowrap; }
+.textLayer span.find-hit { background: rgba(255, 214, 0, .45); border-radius: 2px; }
+.textLayer span.find-cur { background: rgba(255, 140, 0, .6); border-radius: 2px; }

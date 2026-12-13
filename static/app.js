@@ -399,6 +399,75 @@ async function jumpToQuote(page, q) {
   box.scrollTo({ top, behavior: "smooth" });
   setTimeout(() => marked_.forEach((s) => s.classList.remove("cite-hit")), 6000);
 }
+/* ---------------- find in the paper (⌘F / Ctrl+F): every match across the PDF, then step through them */
+const find = { q: "", hits: [], i: -1 };
+const unmarkFind = () => $$(".find-hit, .find-cur").forEach((s) => s.classList.remove("find-hit", "find-cur"));
+function openFind() {
+  const bar = $("#findbar"); if (!bar) return false;
+  bar.classList.remove("hidden");
+  const inp = $("#find-in"); inp.focus(); inp.select();
+  return true;
+}
+function closeFind() {
+  $("#findbar")?.classList.add("hidden");
+  unmarkFind();
+  Object.assign(find, { q: "", hits: [], i: -1 });
+}
+async function runFind(q) {
+  const t = await getPageTexts(); if (!t) return;
+  const n = normT(q); find.q = n; find.hits = []; find.i = -1;
+  if (n.length >= 1) t.norm.forEach((pg, k) => { for (let at = pg.indexOf(n), j = 0; at >= 0; at = pg.indexOf(n, at + n.length), j++) find.hits.push({ page: k + 1, j }); });
+  if (!find.hits.length) { $("#find-n").textContent = n ? "No matches" : ""; unmarkFind(); return; }
+  // start from the page you are on
+  const cur = curPage(); const k = find.hits.findIndex((h) => h.page >= cur);
+  stepFind(0, k < 0 ? 0 : k);
+}
+async function stepFind(d, to) {
+  if (!find.hits.length) return;
+  find.i = to ?? (find.i + d + find.hits.length) % find.hits.length;
+  const h = find.hits[find.i];
+  $("#find-n").textContent = `${find.i + 1} / ${find.hits.length}`;
+  const box = $("#pdf"); let pg = $(`.page[data-n="${h.page}"]`);
+  if (!pg || !$('.textLayer[data-ready="1"]', pg)) scrollToPage(h.page);
+  for (let i = 0; i < 80; i++) {
+    pg = $(`.page[data-n="${h.page}"]`);
+    if (pg && $('.textLayer[data-ready="1"]', pg)) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  if (!pg || find.hits[find.i] !== h) return;
+  unmarkFind();
+  const spans = $$(".textLayer span", pg).filter((x) => !x.classList.contains("endOfContent"));
+  let joined = ""; const owner = [];
+  spans.forEach((x, i) => { const t = normT(x.textContent); joined += t; for (let k = 0; k < t.length; k++) owner.push(i); });
+  let cur = null;
+  for (let at = joined.indexOf(find.q), j = 0; at >= 0; at = joined.indexOf(find.q, at + find.q.length), j++) {
+    const run = spans.slice(owner[at], owner[at + find.q.length - 1] + 1);
+    run.forEach((x) => x.classList.add(j === h.j ? "find-cur" : "find-hit"));
+    if (j === h.j) cur = run[0];
+  }
+  if (!cur) return jumpPage(h.page);
+  const top = cur.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - box.clientHeight / 3;
+  box.scrollTo({ top, behavior: "smooth" });
+}
+document.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f" && !e.shiftKey && !e.altKey && state.view === "paper" && $("#pdf")) {
+    if (openFind()) e.preventDefault();  // elsewhere (the abstract, a web page) the browser's own find works
+  }
+});
+document.addEventListener("input", (e) => {
+  if (e.target.id !== "find-in") return;
+  clearTimeout(find.t); find.t = setTimeout(() => runFind(e.target.value), 200);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.target.id !== "find-in") return;
+  if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); if (normT(e.target.value) !== find.q) runFind(e.target.value); else stepFind(e.shiftKey ? -1 : 1); }
+  if (e.key === "Escape") { e.preventDefault(); closeFind(); }
+});
+document.addEventListener("click", (e) => {
+  if (e.target.closest?.("#find-next")) stepFind(1);
+  else if (e.target.closest?.("#find-prev")) stepFind(-1);
+  else if (e.target.closest?.("#find-x")) closeFind();
+});
 document.addEventListener("click", (e) => {
   const b = e.target.closest?.(".cite"); if (!b) return;
   e.preventDefault();
@@ -759,6 +828,8 @@ async function renderPaper(id) {
       <div class="abs-view hidden" id="absview"></div>
       ${p.has_web ? `<iframe class="web-view hidden" id="webview" title="Web page" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms"></iframe>` : ""}
       <button class="jump-back hidden" id="jump-back">↩ Back to where you were</button>
+      <div class="findbar hidden" id="findbar"><input id="find-in" placeholder="Find in paper" autocomplete="off" spellcheck="false"><span id="find-n"></span>
+        <button class="tb" id="find-prev" title="Previous (⇧↵)">‹</button><button class="tb" id="find-next" title="Next (↵)">›</button><button class="tb" id="find-x" title="Close (Esc)">${ICON.close}</button></div>
     </div>
     <div class="resizer" id="resizer"></div>
     <aside class="side" id="side">
