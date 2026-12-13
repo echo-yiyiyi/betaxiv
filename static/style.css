@@ -548,3 +548,8 @@ kbd { font: 11px Inter; border: 1px solid var(--border); border-radius: 4px; pad
 .ph-link { display: flex; gap: 6px; }
 .ph-link input { flex: 1; font-size: 12px !important; height: 30px !important; }
 .ph-out { white-space: pre-wrap; font-size: 11.5px; background: var(--bg-soft); border-radius: 8px; padding: 8px; max-height: 160px; overflow: auto; margin: 8px 0 0; }
+
+/* offline (betaXiv on this Mac, without the network) */
+.offline-pill { flex: none; height: 26px; padding: 0 11px; border: 1px solid #f0c36d; border-radius: 999px; background: #fff7e6;
+  color: #8a5a00; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.offline-pill.changed { border-color: #1670a6; background: #e8f3fa; color: #1670a6; }

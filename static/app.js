@@ -1,5 +1,5 @@
 /* betaXiv frontend — vanilla JS, hash routing. */
-pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+pdfjsLib.GlobalWorkerOptions.workerSrc = "/vendor/cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -2006,3 +2006,25 @@ $("#sync-go").onclick = async () => {
 };
 
 route();
+
+/* Offline: betaXiv runs on this Mac when it can't reach the machine it normally runs on (README, "Offline").
+   Say so in the top bar, and notice when that changes (the page then belongs to the other library). */
+(function watchOffline() {
+  const pill = $("#offline-pill"); let was = null;
+  const check = async () => {
+    let now; try { now = (await api.get("/api/status")).offline; } catch (e) { return; }
+    if (was === null) {
+      was = now;
+      if (now) {
+        pill.textContent = "Offline";
+        pill.title = "Offline: you're reading on this Mac. Translate uses the model on this Mac; chat, Overview and Explain need the network. Use Upload PDF to open a PDF from this Mac.";
+        pill.classList.remove("hidden");
+      }
+    } else if (now !== was) {
+      pill.textContent = now ? "Offline now · click to refresh" : "Back online · click to refresh";
+      pill.title = ""; pill.classList.remove("hidden"); pill.classList.add("changed");
+    }
+  };
+  pill.onclick = () => pill.classList.contains("changed") ? location.reload() : toast(pill.title, 6000);
+  check(); setInterval(check, 20000);
+})();

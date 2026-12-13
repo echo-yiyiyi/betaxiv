@@ -81,11 +81,131 @@ ATOM = "{http://www.w3.org/2005/Atom}"
 TRANSLATE_MODEL = os.environ.get("BETAXIV_TRANSLATE_MODEL", "haiku")  # small and fast; the prompt gives it the sentence
 
 
+# ----------------------------------------------------------------- offline (no network)
+# With --offline, betaXiv runs on this computer without Claude: you read the PDFs you have here, and
+# Translate uses a translation model on this computer (Tencent's Hy-MT3, through llama.cpp's llama-server).
+# The model starts on the first translation and stops after a while unused, so it only takes memory when needed.
+OFFLINE = "--offline" in sys.argv or os.environ.get("BETAXIV_OFFLINE") == "1"
+OFFLINE_MSG = "You're offline: this needs Claude, so the network. Translate works offline, with the model on this computer."
+MODELS_DIR = os.path.expanduser("~/Library/Application Support/betaxiv/models" if sys.platform == "darwin"
+                                else "~/.local/share/betaxiv/models")
+LOCAL_MODEL = os.environ.get("BETAXIV_LOCAL_MODEL") or os.path.join(MODELS_DIR, "Hy-MT3-7B-Q8_0.gguf")
+LOCAL_MODEL_PORT = int(os.environ.get("BETAXIV_LOCAL_MODEL_PORT") or 8790)
+LOCAL_MODEL_IDLE = 600  # seconds unused before the model is stopped again
+_local = {"proc": None, "used": 0.0}
+_local_lock = threading.Lock()
+
+
+# The pages' libraries (PDF.js, marked, KaTeX) come from public CDNs through /vendor/<host>/<path>: the
+# first request fetches the file and keeps a copy here, so the reader works with no network afterwards.
+VENDOR_DIR = os.path.join(os.path.dirname(MODELS_DIR), "vendor")
+VENDOR_HOSTS = ("cdnjs.cloudflare.com", "cdn.jsdelivr.net")
+VENDOR_TYPES = {".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf"}
+VENDOR_PAGES = ("index.html", "app.js", "m/index.html", "m/m.js")  # where to find what to keep, for --prefetch
+
+
+def vendor_file(host, path):
+    """The local copy of https://<host>/<path>, fetched the first time. Raises if it can't be had."""
+    if host not in VENDOR_HOSTS or ".." in path or os.path.splitext(path)[1] not in VENDOR_TYPES:
+        raise ValueError("not a vendored file")
+    f = os.path.join(VENDOR_DIR, host, path)
+    if not os.path.exists(f):
+        with urllib.request.urlopen("https://%s/%s" % (host, path), timeout=30) as r:
+            data = r.read()
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        with open(f + ".part", "wb") as o:
+            o.write(data)
+        os.replace(f + ".part", f)
+    return f
+
+
+def prefetch_vendor():
+    """Keep a copy of every library the pages use, and the fonts KaTeX's stylesheet names, for offline reading."""
+    got = set()
+    for page in VENDOR_PAGES:
+        for host, path in re.findall(r"/vendor/([\w.-]+)/([^\"'\s)]+)", open(os.path.join(STATIC, page), encoding="utf-8").read()):
+            got.add((host, path))
+    for host, path in sorted(got):
+        f = vendor_file(host, path)
+        if f.endswith(".css"):  # its fonts, named relative to it
+            for rel in set(re.findall(r"url\(([^)'\"]+\.(?:woff2|woff|ttf))\)", open(f, encoding="utf-8").read())):
+                vendor_file(host, os.path.normpath(os.path.join(os.path.dirname(path), rel)))
+    return len(got)
+
+
+def local_model_url():
+    """The local translation model's address, starting it if needed (a few seconds the first time)."""
+    with _local_lock:
+        _local["used"] = time.time()
+        p = _local["proc"]
+        if p and p.poll() is None:
+            return "http://127.0.0.1:%d" % LOCAL_MODEL_PORT
+        exe = shutil.which("llama-server") or next((b for b in ("/opt/homebrew/bin/llama-server", "/usr/local/bin/llama-server")
+                                                     if os.path.exists(b)), None)
+        if not exe:
+            raise RuntimeError("Offline translation needs llama.cpp (brew install llama.cpp); see the README, \"Offline\".")
+        if not os.path.exists(LOCAL_MODEL):
+            raise RuntimeError("The offline translation model is not downloaded yet; see the README, \"Offline\".")
+        _local["proc"] = subprocess.Popen(
+            [exe, "-m", LOCAL_MODEL, "--host", "127.0.0.1", "--port", str(LOCAL_MODEL_PORT), "-c", "8192", "-ngl", "99", "--jinja"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        url = "http://127.0.0.1:%d" % LOCAL_MODEL_PORT
+        for _ in range(240):  # loading takes a few seconds
+            if _local["proc"].poll() is not None:
+                raise RuntimeError("The offline translation model did not start.")
+            try:
+                with urllib.request.urlopen(url + "/health", timeout=2) as r:
+                    if r.status == 200:
+                        break
+            except Exception:
+                pass
+            time.sleep(0.25)
+        threading.Thread(target=_stop_local_model_when_idle, daemon=True).start()
+        return url
+
+
+def _stop_local_model_when_idle():
+    while True:
+        time.sleep(30)
+        with _local_lock:
+            p = _local["proc"]
+            if not p or p.poll() is not None:
+                return
+            if time.time() - _local["used"] > LOCAL_MODEL_IDLE:
+                p.terminate()
+                _local["proc"] = None
+                return
+
+
+def translate_local(text, lang, context):
+    """Translate with the model on this computer, using the prompts its makers recommend."""
+    if context and context.strip() != text:
+        prompt = ("[Background Information]\n%s\n\nPlease translate the following text into %s, taking the provided "
+                  "background information into consideration. Only output the translated result without any additional "
+                  "explanation.\n\n[Source Text]\n%s" % (context, lang, text))
+    else:
+        prompt = ("Translate the following text into %s. Note that you should only output the translated result without "
+                  "any additional explanation:\n\n%s" % (lang, text))
+    body = json.dumps({"messages": [{"role": "user", "content": prompt}], "temperature": 0.7, "top_p": 0.6, "top_k": 20,
+                       "repeat_penalty": 1.05, "max_tokens": 1024}).encode()
+    req = urllib.request.Request(local_model_url() + "/v1/chat/completions", data=body, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        out = json.load(r)["choices"][0]["message"]["content"]
+    with _local_lock:
+        _local["used"] = time.time()
+    out = re.sub(r"<think>.*?</think>", "", out, flags=re.S).strip().strip('"“”「」').strip()
+    if not out:
+        raise RuntimeError("the offline model returned nothing")
+    return out[:2000]
+
+
 def translate(text, lang="Chinese", context=""):
     """Just the translation of a selected word or passage, short enough to keep as a note."""
     text = re.sub(r"\s+", " ", text).strip()[:1500]
     lang = re.sub(r"[^\w \-()]", "", lang)[:40] or "Chinese"
     context = re.sub(r"\s+", " ", context).strip()[:600]
+    if OFFLINE:
+        return translate_local(text, lang, context)
     short = len(text.split()) <= 4
     think = False  # the model writes a paraphrase first, then the translation on the last line
     if short and context:
@@ -715,6 +835,9 @@ def run_claude_stream(pid, prompt, system, session_id=None, model=None, add_dirs
 def stream_cmd(cmd, cwd, on_start=None):
     """Run a `claude -p --output-format stream-json --include-partial-messages` command and yield its events.
     If the caller stops early (the reader pressed Stop or went away), the process is ended."""
+    if OFFLINE:
+        yield ("error", OFFLINE_MSG)
+        return
     proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
                             text=True, bufsize=1)
     if on_start:
@@ -1091,6 +1214,23 @@ class Handler(SimpleHTTPRequestHandler):
         if not self.gate():
             return
         try:
+            m = re.fullmatch(r"/vendor/([\w.-]+)/(.+)", path)
+            if m:
+                try:
+                    f = vendor_file(m.group(1), m.group(2))
+                except ValueError:
+                    return self.send_error(404)
+                except OSError:
+                    return self.send_error(503, "offline, and this file is not kept here yet")
+                with open(f, "rb") as fh:
+                    data = fh.read()
+                self.send_response(200)
+                self.send_header("Content-Type", VENDOR_TYPES[os.path.splitext(f)[1]])
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "public, max-age=31536000, immutable")  # versioned paths
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if path == "/m":
                 self.send_response(302)
                 self.send_header("Location", "/m/" + ("?" + u.query if u.query else ""))
@@ -1116,7 +1256,11 @@ class Handler(SimpleHTTPRequestHandler):
                 pages = [read_json(os.path.join(WEBNOTES, n), {}) for n in sorted(os.listdir(WEBNOTES))] if os.path.isdir(WEBNOTES) else []
                 return self.send_json([{"url": p.get("url"), "title": p.get("title", ""), "count": len(p.get("items", [])),
                                         "updated": p.get("updated", 0)} for p in pages if p.get("items")])
+            if path == "/api/status":
+                return self.send_json({"offline": OFFLINE})
             if path == "/api/models":
+                if OFFLINE:
+                    return self.send_json({})
                 for m in MODE_MODEL:
                     if m not in _models:
                         probe_model(m)
@@ -1145,6 +1289,17 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({"cold": False, "items": items, "interests": rec.top_terms(12),
                                        "categories": rec.top_categories(3), "discover_at": db.get("discover_at"),
                                        "discover_query": db.get("discover_query")})
+            m = re.fullmatch(r"/api/brief/(.+)", path)
+            if m:  # what betaXiv knows about a paper, for the extension's card on arXiv; changes nothing
+                pid = safe_id(m.group(1))
+                papers = load_db()["papers"]
+                p = papers.get(pid) or papers.get(base_id(pid))
+                if not p:
+                    return self.send_json({"known": False})
+                d = os.path.join(PAPERS_DIR, base_id(p["id"]).replace("/", "_"))
+                return self.send_json({"known": True, "library": p.get("source") == "library",
+                                       "bookmarked": bool(p.get("bookmarked")), "status": p.get("status") or "",
+                                       "position": read_json(os.path.join(d, "position.json"), None)})
             m = re.fullmatch(r"/api/paper/(.+)/structure", path)
             if m:
                 try:
@@ -1800,12 +1955,17 @@ SOCKET_PATH = os.path.join(DATA, "betaxiv.sock")
 
 
 def main():
+    if "--prefetch" in sys.argv:  # keep the pages' libraries here, for reading offline
+        n = prefetch_vendor()
+        return print("kept %d libraries (and their fonts) in %s" % (n, VENDOR_DIR))
     port = 8787
     if "--port" in sys.argv:
         port = int(sys.argv[sys.argv.index("--port") + 1])
     global HTTP_PORT
     HTTP_PORT = port
-    if not load_db()["papers"]:
+    if OFFLINE:
+        print("Offline: reading the PDFs on this computer; Translate uses the model on this computer")
+    elif not load_db()["papers"]:
         try:
             print("First run: syncing OLMo papers from arXiv…")
             sync(search=DEFAULT_SYNC_QUERY, max_results=40, tag="olmo")
@@ -1820,8 +1980,9 @@ def main():
                     print("Discover: fetched %d fresh papers for your interests" % r["fetched"])
             except Exception as e:
                 print("discover failed:", e)
-    threading.Thread(target=auto_discover, daemon=True).start()
-    threading.Thread(target=lambda: [probe_model(m) for m in MODE_MODEL], daemon=True).start()
+    if not OFFLINE:  # these need the network
+        threading.Thread(target=auto_discover, daemon=True).start()
+        threading.Thread(target=lambda: [probe_model(m) for m in MODE_MODEL], daemon=True).start()
     def phone_share():  # starting betaXiv starts phone access again, if you share it
         for _ in range(12):  # Tailscale may still be starting
             if not os.path.exists(SHARE_FLAG):
@@ -1833,7 +1994,8 @@ def main():
                 r = tailscale_serve(port, True)
                 return print("Phone: shared at https://%s/m/" % ts["dns"] if r.get("ok") else "Phone: sharing failed: %s" % (r.get("output") or r.get("error")))
             time.sleep(5)
-    threading.Thread(target=phone_share, daemon=True).start()
+    if not OFFLINE:
+        threading.Thread(target=phone_share, daemon=True).start()
     global WEB_PORT, READER_ORIGINS
     READER_ORIGINS = ["http://localhost:%d" % port, "http://127.0.0.1:%d" % port]
     try:  # saved web pages are shown live from the next port (another origin)

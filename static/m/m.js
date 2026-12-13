@@ -1,6 +1,6 @@
 // betaXiv on the phone. It talks to the same betaXiv server as the desktop reader (through Tailscale), so the
 // library, highlights, notes and chats are the same ones: nothing is copied, so there is nothing to sync.
-pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+pdfjsLib.GlobalWorkerOptions.workerSrc = "/vendor/cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];

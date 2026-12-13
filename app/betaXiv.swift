@@ -6,8 +6,9 @@ import CoreImage
 import SwiftUI
 
 enum ServerState: Equatable {
-    case checking, running(String), stopped(String), unreachable
+    case checking, running(String), stopped(String), unreachable, offline
     var isRunning: Bool { if case .running = self { return true }; return false }
+    var canRead: Bool { isRunning || self == .offline }
 }
 
 @MainActor
@@ -70,7 +71,8 @@ final class Model: ObservableObject {
             let (code, out) = await sh(["server-status"])
             let lines = out.split(separator: "\n").map(String.init)
             if code != 0 || lines.isEmpty {
-                state = .unreachable
+                // out of reach: betaXiv may have taken over here, offline (README, "Offline")
+                state = await offlineHere() ? .offline : .unreachable
             } else {
                 let version = lines.count > 1 ? lines[1] : ""
                 if lines[0] == "running" {
@@ -84,6 +86,15 @@ final class Model: ObservableObject {
             state = await sh(["status"]).1.hasPrefix("betaXiv is running") ? .running("") : .stopped("")
         }
         if state.isRunning { await loadPhone() } else { phone = nil }
+    }
+
+    func offlineHere() async -> Bool {
+        guard let u = URL(string: base + "/api/status") else { return false }
+        var r = URLRequest(url: u)
+        r.timeoutInterval = 3
+        guard let (data, _) = try? await URLSession.shared.data(for: r),
+              let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return j["offline"] as? Bool ?? false
     }
 
     func loadPhone() async {
@@ -188,6 +199,7 @@ struct Panel: View {
         case .running: return .green
         case .stopped: return .secondary
         case .unreachable: return .orange
+        case .offline: return .blue
         case .checking: return .yellow
         }
     }
@@ -197,12 +209,14 @@ struct Panel: View {
         case .running: return "Running on \(m.place)"
         case .stopped: return "Stopped on \(m.place)"
         case .unreachable: return "Can't reach \(m.place)"
+        case .offline: return "Offline · reading on this Mac"
         }
     }
     var detail: String {
         switch m.state {
         case .running(let v), .stopped(let v): return v
         case .unreachable: return "Check the campus network, VPN or Tailscale."
+        case .offline: return "Can't reach \(m.place). Translate uses the model on this Mac."
         case .checking: return ""
         }
     }
@@ -215,7 +229,7 @@ struct Panel: View {
             }
             .buttonStyle(.borderedProminent).controlSize(.large)
             .keyboardShortcut(.defaultAction)
-            .disabled(!m.state.isRunning)
+            .disabled(!m.state.canRead)
             if m.state.isRunning { phoneCard }
             serverCard
         }
@@ -308,6 +322,9 @@ struct Panel: View {
                 case .unreachable:
                     Button { m.retry() } label: { Label("Try again", systemImage: "arrow.clockwise") }
                     Spacer()
+                case .offline:
+                    Text("Your library is on \(m.place). betaXiv switches back to it by itself when the network returns; until then you read PDFs on this Mac (Upload PDF).")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 case .checking:
                     Spacer()
                 }

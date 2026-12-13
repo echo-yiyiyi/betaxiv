@@ -208,7 +208,20 @@ betaXiv can run on an always-on machine (a Linux workstation, say) so your phone
    BETAXIV_REMOTE_TS=betaxiv       # its Tailscale name: used when ssh cannot reach it directly (off campus, no VPN)
    ```
 
-   betaXiv.app then becomes the laptop's panel for that server: it shows whether the server is running and which version, **Read papers** opens the reading page here, the phone's QR code is right there, and you can start, restart, update (pull the latest version), stop or read the log of the server. From a terminal: `./betaxiv.sh start` opens the tunnel, and `./betaxiv.sh server-status`, `server-start`, `server-restart`, `server-update`, `server-logs` and `server-stop` act on the server. Your `data/` folder on the laptop is no longer used.
+   betaXiv.app then becomes the laptop's panel for that server: it shows whether the server is running and which version, **Read papers** opens the reading page here, the phone's QR code is right there, and you can start, restart, update (pull the latest version), stop or read the log of the server. From a terminal: `./betaxiv.sh start` opens the tunnel, and `./betaxiv.sh server-status`, `server-start`, `server-restart`, `server-update`, `server-logs` and `server-stop` act on the server. Your `data/` folder on the laptop is then used only offline (see *Offline*).
+
+### Offline
+On a Mac set up as in *Run it on another machine*, betaXiv also works with no network (on a plane, say). When the Mac can't reach the server for about 20 seconds, betaXiv starts on the Mac by itself, at the same address, and goes back to the server once it can reach it again. The top bar then shows **Offline**, and betaXiv.app says so.
+
+Offline, you read PDFs from the Mac (**Upload PDF**), and **Translate** uses a translation model on the Mac, [Hy-MT3-7B](https://huggingface.co/tencent/Hy-MT3-7B-GGUF) from Tencent, through [llama.cpp](https://github.com/ggml-org/llama.cpp). Chat, Overview and Explain need Claude, so the network. What you read or note offline stays in the Mac's own `data/` folder, apart from your library on the server.
+
+Set it up once, while online:
+
+```bash
+./betaxiv.sh offline-setup
+```
+
+It installs llama.cpp with Homebrew, downloads the model (8.7 GB, into `~/Library/Application Support/betaxiv/models`), and keeps a copy of the libraries the reading page uses (PDF.js, marked, KaTeX). The model starts with the first translation (about 10 seconds), takes about 4 GB of memory while in use, and stops after 10 minutes unused; a word then takes well under a second, a paragraph a few seconds. Set `BETAXIV_OFFLINE_FALLBACK=0` to turn this off, or `BETAXIV_LOCAL_MODEL` to use another GGUF model.
 
 ### Import a library
 Click **Bookmarks** in the top bar, then **⤓ Import library** at the bottom of the left sidebar (under the folder list). This opens the import dialog.
@@ -370,7 +383,7 @@ data/          Your local library (created on first run, not in git)
 - **Personal use**: betaXiv runs locally for one person. Likes, comments and view counts are private and stay in `data/`; saved web pages and imported PDFs are for your own reading.
 - **AI output**: answers are generated through your Claude Code install and can be wrong. Citations are checked against the PDF, but verify anything important in the paper itself.
 
-Third-party libraries, loaded from CDNs: PDF.js (Apache-2.0), marked (MIT), KaTeX (MIT), Inter and Source Serif 4 fonts (SIL OFL).
+Third-party libraries, fetched from public CDNs by the server and kept in `~/Library/Application Support/betaxiv/vendor` (on Linux `~/.local/share/betaxiv/vendor`): PDF.js (Apache-2.0), marked (MIT), KaTeX (MIT); fonts Inter and Source Serif 4 (SIL OFL) from Google Fonts. Offline translation uses Tencent's Hy-MT3 model (see its license) through llama.cpp (MIT), both downloaded by `offline-setup`, not part of this repository.
 
 ## License
 

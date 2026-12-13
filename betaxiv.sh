@@ -12,6 +12,7 @@
 # With a remote.conf (see below), betaXiv runs on another machine and these open, close and show it from here;
 #   ./betaxiv.sh claude-signin   a long-lived Claude sign-in for a server that is always on (server-signin: on that machine)
 #   ./betaxiv.sh server-status | server-start | server-restart | server-stop | server-update | server-logs   act on that machine.
+#   ./betaxiv.sh offline-setup   (macOS) let this Mac read and translate with no network (see README, "Offline")
 # Set BETAXIV_PORT to use another port (default 8787).
 set -euo pipefail
 
@@ -86,26 +87,70 @@ stop() {
 
 # Remote mode: an SSH tunnel from localhost:$PORT to betaXiv's owner-only socket there, kept open by a loop.
 # On the same network ssh goes straight there; elsewhere through Tailscale (tailscale nc), so no VPN is needed.
+# When neither way reaches it for a while (no network, say in airplane mode), betaXiv runs here offline
+# instead, on the same address, until that machine can be reached again (see README, "Offline").
 ts_cli() {
   local b; for b in /opt/homebrew/bin/tailscale /usr/local/bin/tailscale "$HOME/.local/bin/tailscale"; do
     [ -x "$b" ] && [ -S "$TS_DIR/tailscaled.sock" ] && { echo "$b --socket='$TS_DIR/tailscaled.sock'"; return; }
   done; return 1
 }
+remote_opts() {  # ssh options for one way there: direct, or through Tailscale
+  REMOTE_OPTS=(-o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes)
+  if [ "$1" = tailscale ]; then
+    local ts; ts="$(ts_cli)" && [ -n "${BETAXIV_REMOTE_TS:-}" ] || return 1
+    REMOTE_OPTS+=(-o "ProxyCommand=$ts nc $BETAXIV_REMOTE_TS 22")
+  fi
+}
+reachable() {
+  local via; for via in direct tailscale; do
+    remote_opts "$via" || continue
+    ssh "${REMOTE_OPTS[@]}" -o ConnectTimeout=5 "$REMOTE" true 2>/dev/null && return 0
+  done; return 1
+}
+offline_setup() {
+  local model="${BETAXIV_LOCAL_MODEL:-$HOME/Library/Application Support/betaxiv/models/Hy-MT3-7B-Q8_0.gguf}"
+  command -v llama-server >/dev/null || { need brew "Install Homebrew from https://brew.sh first"; brew install llama.cpp; }
+  if [ ! -s "$model" ]; then
+    echo "Downloading the translation model, Tencent's Hy-MT3-7B (about 8.7 GB)…"
+    mkdir -p "$(dirname "$model")"
+    curl -fL --retry 3 -C - -o "$model.part" "https://huggingface.co/tencent/Hy-MT3-7B-GGUF/resolve/main/Hy-MT3-7B-Q8_0.gguf"
+    mv "$model.part" "$model"
+  fi
+  python3 "$DIR/server.py" --prefetch
+  echo "Ready: with no network, betaXiv runs on this Mac by itself (PDFs you upload here, and Translate)."
+}
+offline_until_reachable() {
+  echo "$(date +%T) can't reach $REMOTE: betaXiv runs offline on this computer"
+  python3 -u "$DIR/server.py" --port "$PORT" --offline &
+  local pid=$!
+  trap 'kill $pid 2>/dev/null' EXIT
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 20
+    if reachable; then
+      echo "$(date +%T) $REMOTE is reachable again: back to it"
+      kill "$pid"; wait "$pid" 2>/dev/null; break
+    fi
+  done
+  trap - EXIT
+}
 tunnel() {
-  local rdir="${BETAXIV_REMOTE_DIR:-betaxiv}" via home ts
+  local rdir="${BETAXIV_REMOTE_DIR:-betaxiv}" via home down_since=""
   while true; do
     for via in direct tailscale; do
-      local opts=(-o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes)
-      if [ "$via" = tailscale ]; then
-        ts="$(ts_cli)" && [ -n "${BETAXIV_REMOTE_TS:-}" ] || continue
-        opts+=(-o "ProxyCommand=$ts nc $BETAXIV_REMOTE_TS 22")
-      fi
+      remote_opts "$via" || continue
       # start betaXiv there if it is not running, and learn where its socket is
-      home="$(ssh "${opts[@]}" "$REMOTE" "cd $rdir && ./betaxiv.sh start >/dev/null 2>&1; echo \$HOME")" || continue
+      home="$(ssh "${REMOTE_OPTS[@]}" "$REMOTE" "cd $rdir && ./betaxiv.sh start >/dev/null 2>&1; echo \$HOME")" || continue
+      down_since=""
       echo "$(date +%T) connected to $REMOTE ($via)"
-      ssh "${opts[@]}" -N -L "$PORT:$home/$rdir/data/betaxiv.sock" -L "$((PORT + 1)):127.0.0.1:$((PORT + 1))" "$REMOTE"
+      python3 "$DIR/server.py" --prefetch >/dev/null 2>&1 &  # keep the pages' libraries here too, for offline
+      ssh "${REMOTE_OPTS[@]}" -N -L "$PORT:$home/$rdir/data/betaxiv.sock" -L "$((PORT + 1)):127.0.0.1:$((PORT + 1))" "$REMOTE"
       echo "$(date +%T) connection to $REMOTE closed ($via)"
     done
+    # out of reach for 20 s on end, so a short drop does not switch you to the offline library
+    [ -n "$down_since" ] || down_since=$SECONDS
+    if [ $((SECONDS - down_since)) -ge 20 ] && [ "${BETAXIV_OFFLINE_FALLBACK:-1}" != 0 ]; then
+      offline_until_reachable; down_since=""; continue
+    fi
     sleep 5
   done
 }
@@ -115,7 +160,7 @@ remote_start() {
   if running; then echo "betaXiv (on $REMOTE) is open at $URL"; return; fi
   if up; then echo "Something else is already serving $URL. Stop it first, or set BETAXIV_PORT." >&2; exit 1; fi
   tmux new-session -d -s "$SESSION" -c "$DIR" "export PATH='$PATH'; exec '$DIR/betaxiv.sh' tunnel"
-  for _ in $(seq 1 60); do up && break; sleep 0.5; done
+  for _ in $(seq 1 100); do up && break; sleep 0.5; done  # offline here takes ~20-30 s to take over
   if up; then echo "betaXiv (on $REMOTE) is open at $URL"; else echo "Could not reach $REMOTE yet; see ./betaxiv.sh logs" >&2; exit 1; fi
 }
 
@@ -214,6 +259,7 @@ case "${1:-status}" in
   app) build_app ;;
   where) echo "$REMOTE" ;;
   claude-signin) claude_signin ;;
+  offline-setup) offline_setup ;;
   claude-save) claude_save ;;  # only the paste-and-save step  # the machine betaXiv runs on, empty if this one (for the Mac app)
   phone) running || start; osascript -l JavaScript "$DIR/app/phone-qr.js" "$URL" "$DIR/app/icon.png" ;;
   *) sed -n '2,15p' "$0"; exit 1 ;;
