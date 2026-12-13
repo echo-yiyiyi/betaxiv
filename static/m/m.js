@@ -795,7 +795,7 @@ async function ensureText(status) {
 /* ================================================================ chat */
 const SUGGEST = ["Summarize this paper in a few bullet points", "What is new here, compared with earlier work?", "Explain the method step by step", "What are the main results and limitations?"];
 function paneChat(el) {
-  el.innerHTML = `<div class="chat"><div class="msgs"></div>
+  el.innerHTML = `<div class="chat"><div class="chat-bar"><button class="cb-new">＋ New chat</button><button class="cb-hist">🕘 History</button></div><div class="msgs"></div>
     <div class="composer"><div class="edit-slot"></div><div class="quote-slot"></div>
       <div class="box"><textarea rows="1" placeholder="Ask about this paper…" enterkeyhint="send"></textarea>
         <select aria-label="Model"><option value="smart">Claude</option><option value="fast">Claude Sonnet</option></select>
@@ -808,11 +808,43 @@ function paneChat(el) {
   }).catch(() => {});
   ta.oninput = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 120) + "px"; };
   send.onclick = () => (S.busy ? stopChat() : sendChat(ta.value));
+  $(".cb-new", el).onclick = async () => {  // the current conversation goes into History
+    if (S.busy) return toast("Wait for the answer to finish first");
+    const had = S.paper.chat?.messages?.length;
+    S.paper.chat = await api.post(`/api/chat/${encodeURIComponent(S.paper.id)}/reset`); S.editIdx = null; drawChat();
+    if (had) toast("The earlier chat is kept in History");
+  };
+  $(".cb-hist", el).onclick = () => chatHistory();
   drawChat(); drawQuote(); setBusy(S.busy);
+}
+// Earlier conversations about this paper: tap one to open it (and continue it), × deletes it
+function chatHistory() {
+  const el = S.panes.chat; if (!el) return;
+  if (S.busy) return toast("Wait for the answer to finish first");
+  const p = S.paper, msgs = $(".msgs", el), arch = p.chat?.archive || [];
+  const ago = (ts) => { const s = Date.now() / 1000 - ts; return s < 3600 ? Math.max(1, Math.floor(s / 60)) + "m ago" : s < 86400 ? Math.floor(s / 3600) + "h ago" : Math.floor(s / 86400) + "d ago"; };
+  msgs.innerHTML = `<div class="hist-head"><button class="hist-back">‹ Back</button><b>Earlier chats</b></div>` + (arch.length
+    ? arch.map((c) => `<div class="hist-item" data-id="${esc(c.id)}"><button class="hist-open"><span class="hist-t">${esc(c.title || "(a quoted passage)")}</span>
+        <span class="hist-m">${c.n} question${c.n === 1 ? "" : "s"} · ${ago(c.ts)}</span></button><button class="hist-del" aria-label="Delete">×</button></div>`).join("")
+    : `<div class="hist-empty">No earlier chats yet. New chat keeps the current one here.</div>`);
+  msgs.scrollTop = 0;
+  $(".hist-back", msgs).onclick = () => drawChat();
+  $$(".hist-item", msgs).forEach((it) => {
+    const call = async (what) => {
+      const r = await api.post(`/api/chat/${encodeURIComponent(p.id)}/${what}`, { id: it.dataset.id });
+      if (r.error) return toast(r.error);
+      p.chat = r; S.editIdx = null;
+      what === "open" ? drawChat() : chatHistory();
+    };
+    $(".hist-open", it).onclick = () => call("open");
+    $(".hist-del", it).onclick = () => confirm("Delete this chat? It can't be brought back.") && call("forget");
+  });
 }
 function drawChat() {
   const el = S.panes.chat; if (!el) return;
-  const msgs = $(".msgs", el), list = S.paper.chat?.messages || [];
+  const msgs = $(".msgs", el), list = S.paper.chat?.messages || [], n = S.paper.chat?.archive?.length || 0;
+  $(".cb-hist", el).textContent = n ? `🕘 History (${n})` : "🕘 History";
+  $(".cb-new", el).disabled = !list.length;
   if (!list.length) {
     msgs.innerHTML = `<div class="hello"><div class="logo">β</div><div>Ask anything about this paper. Answers cite the sentences they rely on: tap one to see it in the PDF.</div></div>
       <div class="sugg">${SUGGEST.map((s) => `<button>${esc(s)}</button>`).join("")}</div>`;

@@ -159,7 +159,7 @@ Click a paper to open the reader.
 - The copy icon on an answer copies it as Markdown. Citations become plain text, e.g. `(p. 7: “…”)` and `§3.2`.
 - Type **@** to bring up to four other papers from your library into the conversation, for example to compare them.
 - Follow-up questions keep context: each paper's chat resumes the same Claude Code session.
-- **New chat** (in the chat's ⋮ menu) starts over and keeps the earlier conversation in **History** (same menu, or *Earlier chats* under an empty chat). Open one to read or continue it; × deletes it.
+- **New chat** (in the chat's ⋮ menu) starts over and keeps the earlier conversation in **History** (same menu, or *Earlier chats* under an empty chat). Open one to read or continue it; × deletes it. On the phone, the same two buttons sit above the chat.
 - **Stop**: while an answer is coming, the send button turns into a stop button (or press Esc). It ends Claude Code and keeps what had arrived, marked *Stopped*.
 - **Edit**: hover over one of your questions and click **Edit** to change it and ask again. That question and everything after it are replaced. The new answer still knows the conversation before it.
 
