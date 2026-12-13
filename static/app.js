@@ -1735,7 +1735,10 @@ function tabChat() {
   drawQuote(); drawRefs();
   const ta = $("#chat-in"), mode = $("#chat-mode");
   mode.value = lsGet("chatMode") || "smart"; mode.onchange = () => lsSet("chatMode", mode.value);
-  modelNames().then((ms) => { for (const o of mode.options) if (ms[o.value]?.label) { o.textContent = ms[o.value].label; o.title = ms[o.value].id; } });
+  modelNames().then((ms) => {
+    for (const o of mode.options) if (ms[o.value]?.label) { o.textContent = ms[o.value].label; o.title = ms[o.value].id; }
+    if (ms.smart?.id && ms.smart.id === ms.fast?.id) { mode.querySelector('option[value="fast"]')?.remove(); mode.value = "smart"; }  // one model (local mode)
+  });
   ta.oninput = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 180) + "px"; mentionCheck(ta); };
   ta.onkeydown = (e) => {
     const mb = $("#mention");

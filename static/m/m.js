@@ -804,6 +804,7 @@ function paneChat(el) {
   mode.value = localStorage.chatMode || "smart"; mode.onchange = () => (localStorage.chatMode = mode.value);
   fetch("/api/models").then((r) => r.json()).then((ms) => {  // name the models themselves, e.g. "Claude Fable 5.2"
     for (const o of mode.options) if (ms[o.value]?.label) o.textContent = ms[o.value].label;
+    if (ms.smart?.id && ms.smart.id === ms.fast?.id) { mode.querySelector('option[value="fast"]')?.remove(); mode.value = "smart"; }  // one model (local mode)
   }).catch(() => {});
   ta.oninput = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 120) + "px"; };
   send.onclick = () => (S.busy ? stopChat() : sendChat(ta.value));
