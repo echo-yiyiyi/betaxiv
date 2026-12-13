@@ -225,7 +225,7 @@ function autoLinkStructs(el) {
   });
 }
 // "Training on Dolma improves …": the first words of a cited quote, as the chip's label
-// Smart / Fast name the model Claude Code actually runs, e.g. "Smart · Fable 5.2"
+// The model picker names the model Claude Code actually runs, e.g. "Claude Fable 5.2"
 let _modelNames = null;
 function modelNames() { return (_modelNames ||= fetch("/api/models").then((r) => r.json()).catch(() => { _modelNames = null; return {}; })); }
 function quoteLabel(q, max = 34) {
@@ -632,7 +632,7 @@ function drawFeed() {
     <article class="card" data-id="${p.id}">
       <div>
         <div class="meta">${p.status ? `<span class="status ${p.status}">${STATUS[p.status]}</span>` : ""}<span class="tag prim">${esc(p.primary)}</span>${p.categories.filter((c) => c !== p.primary).slice(0, 2).map((c) => `<span class="tag">${esc(c)}</span>`).join("")}<span>${fmtDate(p.published)}</span><span>· ${srcLabel(p)}</span>
-          ${(p.folders || []).map((f) => `<span class="fchip">📁 ${esc(f)}</span>`).join("")}${(p.tags || []).filter((t) => t !== "olmo").map((t) => `<span class="tagchip">#${esc(t)}</span>`).join("")}</div>
+          ${p.offline ? `<span class="offchip" title="Available offline">✈ Offline</span>` : ""}${(p.folders || []).map((f) => `<span class="fchip">📁 ${esc(f)}</span>`).join("")}${(p.tags || []).filter((t) => t !== "olmo").map((t) => `<span class="tagchip">#${esc(t)}</span>`).join("")}</div>
         <h2>${esc(p.title)}</h2>
         <div class="authors">${esc(authorsShort(p.authors))}</div>
         <div class="abs">${esc(p.abstract)}</div>
@@ -714,6 +714,7 @@ const ICON = {
   like: svg("M12 4 4 13h5v7h6v-7h5l-8-9Z", 16),
   bm: svg("M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1Zm1 2v12.6l5-2.9 5 2.9V5H7Z", 16),
   bmOn: svg("M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1Z", 16),
+  plane: svg("M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5Z", 16),
   share: svg("M18 2a3 3 0 1 1-2.8 4.1L8.9 9.3a3 3 0 0 1 0 1.4l6.3 3.2A3 3 0 1 1 15 15.3L8.7 12.1a3 3 0 1 1 0-4.2L15 4.7A3 3 0 0 1 18 2Z", 16),
   dl: svg("M11 3h2v9.2l3.3-3.3 1.4 1.4L12 16l-5.7-5.7 1.4-1.4 3.3 3.3V3ZM4 18h16v2H4v-2Z", 16),
   print: svg("M7 3h10v4h2a2 2 0 0 1 2 2v7h-4v5H7v-5H3V9a2 2 0 0 1 2-2h2V3Zm2 2v2h6V5H9Zm0 10v4h6v-4H9Z", 16),
@@ -743,6 +744,7 @@ async function renderPaper(id) {
         <a class="tb" href="#/" title="Back to feed">←</a>
         <button class="tb ${p.liked ? "on" : ""}" id="like" title="Like">${ICON.like}<span>${p.likes || 0}</span></button>
         <button class="tb ${p.bookmarked ? "on" : ""}" id="bm" data-org title="Bookmark and choose folders">${p.bookmarked ? ICON.bmOn : ICON.bm}</button>
+        <button class="tb ${p.offline ? "on" : ""}" id="offl" title="${p.offline ? "Available offline: kept on your Mac for local mode (click to stop)" : "Make available offline: your Mac keeps a copy for local mode"}">${ICON.plane}</button>
         <button class="tb" id="share" title="Copy link">${ICON.share}</button>
         <div class="seg" id="viewseg"><button data-view="abstract">Abstract</button>${p.has_web ? `<button data-view="web">Web</button><button data-view="paper">PDF</button>` : `<button data-view="paper">Paper</button>`}</div>
         <div class="tb-spacer"></div>
@@ -774,6 +776,12 @@ async function renderPaper(id) {
     if (!orgPop.classList.contains("hidden")) { closeOrganizer(); return; }
     if (!p.bookmarked) { Object.assign(p, await api.post(`/api/paper/${p.id}/bookmark`)); bmIcon(); toast("Bookmarked · choose folders"); }
     openOrganizer(p, btn, null, bmIcon);
+  };
+  $("#offl").onclick = async () => {
+    Object.assign(p, await api.post(`/api/paper/${p.id}/offline`, { on: !p.offline }));
+    $("#offl").classList.toggle("on", !!p.offline);
+    $("#offl").title = p.offline ? "Available offline: kept on your Mac for local mode (click to stop)" : "Make available offline: your Mac keeps a copy for local mode";
+    toast(p.offline ? "Available offline · your Mac copies it within 10 minutes" : "No longer kept offline");
   };
   $("#share").onclick = () => navigator.clipboard.writeText(location.href).then(() => toast("Link copied"));
   $$("#viewseg button").forEach((b) => (b.onclick = () => setView(b.dataset.view)));
@@ -1631,7 +1639,7 @@ function tabChat() {
       <div class="box">
         <textarea id="chat-in" rows="2" placeholder="Ask about this paper, select text to quote it, or type @ to add another paper"></textarea>
         <div class="box-row">
-          <select id="chat-mode" title="Model"><option value="smart">Smart</option><option value="fast">Fast</option></select>
+          <select id="chat-mode" title="Model"><option value="smart">Claude</option><option value="fast">Claude Sonnet</option></select>
           <span class="legend"><span class="cite qt" style="cursor:default">quote …</span> found in the PDF · <span class="cite qt unverified" style="cursor:default">quote …</span> not found</span>
           <button class="send" id="send" title="Send">${ICON.send}</button>
         </div>
@@ -1649,7 +1657,7 @@ function tabChat() {
   drawQuote(); drawRefs();
   const ta = $("#chat-in"), mode = $("#chat-mode");
   mode.value = lsGet("chatMode") || "smart"; mode.onchange = () => lsSet("chatMode", mode.value);
-  modelNames().then((ms) => { for (const o of mode.options) if (ms[o.value]?.label) { o.textContent = `${o.value === "fast" ? "Fast" : "Smart"} · ${ms[o.value].label}`; o.title = ms[o.value].id; } });
+  modelNames().then((ms) => { for (const o of mode.options) if (ms[o.value]?.label) { o.textContent = ms[o.value].label; o.title = ms[o.value].id; } });
   ta.oninput = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 180) + "px"; mentionCheck(ta); };
   ta.onkeydown = (e) => {
     const mb = $("#mention");
@@ -2015,6 +2023,7 @@ route();
     let now; try { now = (await api.get("/api/status")).offline; } catch (e) { return; }
     if (was === null) {
       was = now;
+      document.body.classList.toggle("is-offline", !!now);  // everything here is offline: no need to mark it
       if (now) {
         pill.textContent = "Offline";
         pill.title = "Offline: you're reading on this Mac. Translate uses the model on this Mac; chat, Overview and Explain need the network. Use Upload PDF to open a PDF from this Mac.";

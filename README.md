@@ -148,12 +148,12 @@ Click a paper to open the reader.
 - Every answer cites the sentences it relies on.
   - A citation chip shows the start of the quoted text. Hover to see the page and the full quote; click to jump there and highlight it.
   - betaXiv checks each quote against the PDF: a plain chip was found, a dashed one was not.
-- **Smart / Fast** picks the model. The menu shows the real model names, read from your Claude Code install.
+- The model menu names the models themselves (e.g. *Claude Fable 5.2*), as your Claude Code install reports them:
 
-  | Mode | Model | Use it for |
+  | Choice | Model | Use it for |
   |---|---|---|
-  | **Smart** | Your Claude Code default model (or `CLAUDE_MODEL`, if set) | Harder questions |
-  | **Fast** | Latest Sonnet | Quick lookups |
+  | First | Your Claude Code default model (or `CLAUDE_MODEL`, if set) | Harder questions |
+  | Second | Latest Sonnet | Quick lookups |
 
 - The copy icon on an answer copies it as Markdown. Citations become plain text, e.g. `(p. 7: “…”)` and `§3.2`.
 - Type **@** to bring up to four other papers from your library into the conversation, for example to compare them.
@@ -213,7 +213,9 @@ betaXiv can run on an always-on machine (a Linux workstation, say) so your phone
 ### Offline
 On a Mac set up as in *Run it on another machine*, betaXiv also works with no network (on a plane, say). Switch on **Local mode** in betaXiv.app (or `./betaxiv.sh local-on`): betaXiv then runs on the Mac, at the same address, with the translation model loaded, and the top bar shows **Offline**. Switch it off (`./betaxiv.sh local-off`) to go back to the server; the model stops with it. It is off by default. To have the Mac switch by itself whenever it can't reach the server for about 20 seconds, set `BETAXIV_OFFLINE_FALLBACK=1`.
 
-Offline, you read PDFs from the Mac (**Upload PDF**), and **Translate** uses a translation model on the Mac, [Hy-MT3-7B](https://huggingface.co/tencent/Hy-MT3-7B-GGUF) from Tencent, through [llama.cpp](https://github.com/ggml-org/llama.cpp). Chat, Overview and Explain need Claude, so the network. What you do in local mode goes to your library on the server when you switch it off: new PDFs, highlights and translations, notes, bookmarks, status, folders, tags and where you stopped reading. If the Mac has no network then, it syncs by itself once it reaches the server again (retrying every 5 minutes if needed; `data/sync.log` says what was sent). Only changes are sent, so nothing done on the server meanwhile is undone; if a paper's notes changed in both places, both versions are kept. To sync by hand: `python3 server.py --sync-up`.
+To take papers with you, click ✈ (**Available offline**) in a paper's toolbar while online; the library marks them *✈ Offline*. While connected, the Mac copies them every 10 minutes, with their highlights, notes, Overview and chat, and once more when you switch local mode on. Local mode then shows your folders as they are, with only these papers in them. Click ✈ again to stop: the Mac's copy goes at the next sync.
+
+In local mode you read those papers and PDFs from the Mac (**Upload PDF**), and **Translate** uses a translation model on the Mac, [Hy-MT3-7B](https://huggingface.co/tencent/Hy-MT3-7B-GGUF) from Tencent, through [llama.cpp](https://github.com/ggml-org/llama.cpp). Chat, Overview and Explain need Claude, so the network. What you do in local mode goes to your library on the server when you switch it off (and these papers stay available offline): new PDFs, highlights and translations, notes, bookmarks, status, folders, tags and where you stopped reading. If the Mac has no network then, it syncs by itself once it reaches the server again (every 10 minutes while connected; `data/sync.log` says what was sent and copied). Only changes are sent, so nothing done on the server meanwhile is undone; if a paper's notes changed in both places, both versions are kept. To sync by hand: `python3 server.py --sync`.
 
 Set it up once, while online:
 
@@ -257,7 +259,7 @@ https://arxiv.org/abs/2501.00656
 
 | Environment variable | Default | Meaning |
 |---|---|---|
-| `CLAUDE_MODEL` | Claude Code's default | Model for *Smart* mode, e.g. `opus` or a full model ID |
+| `CLAUDE_MODEL` | Claude Code's default | The first model in the chat's model menu, e.g. `opus` or a full model ID |
 | `CLAUDE_BIN` | `claude` | Path to the Claude Code executable |
 | `CHROME_BIN` | auto-detected | Chrome, Chromium or Edge used to save web pages |
 

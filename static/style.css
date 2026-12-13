@@ -553,3 +553,5 @@ kbd { font: 11px Inter; border: 1px solid var(--border); border-radius: 4px; pad
 .offline-pill { flex: none; height: 26px; padding: 0 11px; border: 1px solid #f0c36d; border-radius: 999px; background: #fff7e6;
   color: #8a5a00; font-size: 12.5px; font-weight: 600; cursor: pointer; }
 .offline-pill.changed { border-color: #1670a6; background: #e8f3fa; color: #1670a6; }
+.offchip { display: inline-flex; align-items: center; padding: 0 7px; border-radius: 999px; background: #e9f3f8; color: #1670a6; font-size: 12px; }
+body.is-offline #offl, body.is-offline .offchip { display: none; }

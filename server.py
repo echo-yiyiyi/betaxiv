@@ -50,11 +50,11 @@ _models = {}  # mode -> full model id, as Claude Code reports it
 
 
 def model_label(mid):
-    """claude-fable-5-2 -> Fable 5.2; anything unexpected is shown as is"""
+    """claude-fable-5-2 -> Claude Fable 5.2; anything unexpected is shown as is"""
     m = re.match(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$", mid or "")
     if not m:
         return mid or ""
-    return m.group(1).capitalize() + " " + m.group(2) + ("." + m.group(3) if m.group(3) else "")
+    return "Claude " + m.group(1).capitalize() + " " + m.group(2) + ("." + m.group(3) if m.group(3) else "")
 
 
 def probe_model(mode):
@@ -156,6 +156,7 @@ def merge_in(body):
             return {"error": "unknown paper", "id": pid}
         f = body.get("fields") or {}
         promote(p)
+        p["offline"] = True  # you used it offline, so it stays available offline
         if "bookmarked" in f:
             p["bookmarked"] = bool(f["bookmarked"])
         if "liked" in f and bool(f["liked"]) != bool(p.get("liked")):
@@ -233,6 +234,99 @@ def save_paper(body):
     return brief(p["id"])
 
 
+# Papers marked "Available offline" are copied to the Mac ahead of time (sync_down), so local mode has them.
+OFFLINE_FILES = ("paper.pdf", "paper.txt", "structure.json", "annotations.json", "notes.md", "position.json", "chat.json",
+                 "comments.json", "skim.json", "blog.md", "meta.json", "page.html")
+
+
+def offline_list():
+    """Server side: the papers marked Available offline, and the files each has, for the Mac to copy."""
+    db = load_db()
+    out = []
+    for pid, p in db["papers"].items():
+        if not p.get("offline"):
+            continue
+        d = os.path.join(PAPERS_DIR, base_id(pid).replace("/", "_"))
+        files = {}
+        for n in OFFLINE_FILES:
+            f = os.path.join(d, n)
+            if os.path.exists(f):
+                st = os.stat(f)
+                files[n] = "%d-%d" % (st.st_size, int(st.st_mtime))
+        out.append({"id": pid, "paper": p, "files": files})
+    return {"folders": db.get("folders", []), "papers": out}
+
+
+def _local_changes(pid, p, d, st):
+    """Mac side: has this paper changed here since it was last synced?"""
+    if not st:
+        return True
+    anns = {a["id"]: _digest(a) for a in read_json(os.path.join(d, "annotations.json"), []) if a.get("id")}
+    nf = os.path.join(d, "notes.md")
+    notes = open(nf).read() if os.path.exists(nf) else ""
+    pos = read_json(os.path.join(d, "position.json"), None) or {}
+    return ({k: p.get(k) for k in SYNC_FIELDS} != st.get("fields") or anns != st.get("ann", {}) or
+            _digest(notes) != st.get("notes", _digest("")) or pos.get("t", 0) > st.get("pos_t", 0))
+
+
+def sync_down(base="http://localhost:8787", say=print):
+    """Mac side: copy the papers marked Available offline from the server, and drop the ones no longer marked.
+    Run after sync_up, so nothing done here is lost; a paper with changes not yet sent is left as it is."""
+    def get(path):
+        with urllib.request.urlopen(base + path, timeout=300) as r:
+            return r.read()
+    if json.loads(get("/api/status")).get("offline"):
+        return {"skipped": "not connected to the server"}
+    lst = json.loads(get("/api/offline/list"))
+    state = read_json(SYNC_STATE, {})
+    got, removed, kept = [], [], []
+    with _lock:
+        db = load_db()
+    remote_ids = set()
+    for item in lst["papers"]:
+        pid, rp = item["id"], item["paper"]
+        remote_ids.add(pid)
+        d = os.path.join(PAPERS_DIR, base_id(pid).replace("/", "_"))
+        st = state.get(pid, {})
+        lp = db["papers"].get(pid)
+        if lp and _local_changes(pid, lp, d, st):
+            kept.append(rp.get("title") or pid)  # not sent yet: the next sync sends it first
+            continue
+        have = st.get("files", {})
+        new = [n for n, v in item["files"].items() if have.get(n) != v or not os.path.exists(os.path.join(d, n))]
+        if new:
+            os.makedirs(d, exist_ok=True)
+            say("  %s (%s)" % ((rp.get("title") or pid)[:70], ", ".join(new)))
+        for n in new:
+            data = get("/api/offline/file/%s/%s" % (urllib.parse.quote(pid, safe=""), n))
+            with open(os.path.join(d, n + ".part"), "wb") as fh:
+                fh.write(data)
+            os.replace(os.path.join(d, n + ".part"), os.path.join(d, n))
+        for n in set(have) - set(item["files"]):  # gone there (a note cleared, say)
+            if os.path.exists(os.path.join(d, n)):
+                os.remove(os.path.join(d, n))
+        db["papers"][pid] = rp
+        anns = {a["id"]: _digest(a) for a in read_json(os.path.join(d, "annotations.json"), []) if a.get("id")}
+        nf = os.path.join(d, "notes.md")
+        pos = read_json(os.path.join(d, "position.json"), None) or {}
+        state[pid] = {"fields": {k: rp.get(k) for k in SYNC_FIELDS}, "ann": anns,
+                      "notes": _digest(open(nf).read() if os.path.exists(nf) else ""), "pos_t": pos.get("t", 0),
+                      "files": item["files"]}
+        if new:
+            got.append(rp.get("title") or pid)
+    for pid in [i for i in db["papers"] if i not in remote_ids]:
+        d = os.path.join(PAPERS_DIR, base_id(pid).replace("/", "_"))
+        if pid in state and not _local_changes(pid, db["papers"][pid], d, state[pid]):
+            removed.append(db["papers"].pop(pid).get("title") or pid)  # no longer marked offline there
+            state.pop(pid, None)
+            shutil.rmtree(d, ignore_errors=True)
+    db["folders"] = lst["folders"]  # the same folders as your library
+    with _lock:
+        save_db(db)
+    write_json(SYNC_STATE, state)
+    return {"got": got, "removed": removed, "kept": kept, "total": len(remote_ids)}
+
+
 def sync_up(base="http://localhost:8787"):
     """Mac side: send what changed in local mode to the server at base (reached through the tunnel)."""
     def call(path, data=None, raw=None, headers=None):
@@ -296,7 +390,7 @@ def sync_up(base="http://localhost:8787"):
                 failed.append("%s (%s)" % (p.get("title") or pid, e))
                 continue
             state[pid] = {"fields": fields, "ann": {i: _digest(a) for i, a in anns.items()}, "notes": _digest(notes),
-                          "pos_t": (pos or {}).get("t", 0)}
+                          "pos_t": (pos or {}).get("t", 0), "files": st.get("files", {})}
             write_json(SYNC_STATE, state)
             sent.append(p.get("title") or pid)
         return {"sent": sent, "failed": failed}
@@ -686,7 +780,8 @@ def search_arxiv(q):
     return found
 
 
-KEEP_FIELDS = ("likes", "liked", "bookmarked", "views", "status", "folders", "tags", "added_at", "source", "dismissed", "opened_at")
+KEEP_FIELDS = ("likes", "liked", "bookmarked", "views", "status", "folders", "tags", "added_at", "source", "dismissed", "opened_at",
+               "offline")
 
 
 def sync(search=None, ids=None, max_results=30, tag=None, folder_map=None, source="library"):
@@ -1448,6 +1543,27 @@ class Handler(SimpleHTTPRequestHandler):
                 pages = [read_json(os.path.join(WEBNOTES, n), {}) for n in sorted(os.listdir(WEBNOTES))] if os.path.isdir(WEBNOTES) else []
                 return self.send_json([{"url": p.get("url"), "title": p.get("title", ""), "count": len(p.get("items", [])),
                                         "updated": p.get("updated", 0)} for p in pages if p.get("items")])
+            if path == "/api/offline/list":
+                if not self.is_desktop():
+                    return self.send_json({"error": "only from your own computer"}, 403)
+                return self.send_json(offline_list())
+            m = re.fullmatch(r"/api/offline/file/([^/]+)/([a-z_]+\.[a-z]+)", path)
+            if m:  # one file of a paper marked Available offline, for the Mac to keep
+                if not self.is_desktop():
+                    return self.send_json({"error": "only from your own computer"}, 403)
+                pid, name = safe_id(urllib.parse.unquote(m.group(1))), m.group(2)
+                if name not in OFFLINE_FILES or not load_db()["papers"].get(pid, {}).get("offline"):
+                    return self.send_error(404)
+                f = os.path.join(paper_dir(pid), name)
+                if not os.path.exists(f):
+                    return self.send_error(404)
+                with open(f, "rb") as fh:
+                    data = fh.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                return self.wfile.write(data)
             if path == "/api/status":
                 return self.send_json({"offline": OFFLINE, "model": model_state() if OFFLINE else "off"})
             if path == "/api/models":
@@ -1896,6 +2012,18 @@ class Handler(SimpleHTTPRequestHandler):
                 write_json(f + ".tmp", pos)
                 os.replace(f + ".tmp", f)
                 return self.send_json(pos)
+            m = re.fullmatch(r"/api/paper/(.+)/offline", path)
+            if m:  # Available offline: the Mac keeps a copy for local mode
+                pid = safe_id(m.group(1))
+                with _lock:
+                    db = load_db()
+                    p = db["papers"][pid]
+                    promote(p)
+                    p["offline"] = bool(body.get("on", not p.get("offline")))
+                    save_db(db)
+                if p["offline"] and not pid.startswith("web-"):
+                    threading.Thread(target=lambda: ensure_pdf(pid), daemon=True).start()
+                return self.send_json(p)
             m = re.fullmatch(r"/api/paper/(.+)/(like|bookmark)", path)
             if m:
                 pid, act = safe_id(m.group(1)), m.group(2)
@@ -2145,6 +2273,26 @@ SOCKET_PATH = os.path.join(DATA, "betaxiv.sock")
 
 
 def main():
+    if "--sync" in sys.argv:  # both ways: send what changed here, then copy the papers marked Available offline
+        base = "http://localhost:%s" % os.environ.get("BETAXIV_PORT", "8787")
+        try:
+            r = sync_up(base)
+            if r.get("skipped"):
+                print("Sync skipped: %s" % r["skipped"])
+                return sys.exit(2)
+            if r["sent"]:
+                print("Sent %d paper(s) to your library: %s" % (len(r["sent"]), "; ".join(r["sent"][:8])))
+            for f in r["failed"]:
+                print("Not sent yet:", f)
+            print("Copying papers marked Available offline…")
+            d = sync_down(base)
+        except OSError as e:
+            print("Sync stopped: can't reach your library (%s)" % getattr(e, "reason", e))
+            return sys.exit(2)
+        print("Offline papers: %d on this Mac%s%s%s" % (d["total"], "; updated %d" % len(d["got"]) if d["got"] else "",
+              "; removed %d no longer marked" % len(d["removed"]) if d["removed"] else "",
+              "; %d kept until their changes are sent" % len(d["kept"]) if d["kept"] else ""))
+        return sys.exit(1 if r["failed"] or d["kept"] else 0)
     if "--sync-up" in sys.argv:  # send what changed in local mode to the server (see sync_up)
         try:
             r = sync_up("http://localhost:%s" % os.environ.get("BETAXIV_PORT", "8787"))

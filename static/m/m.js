@@ -798,10 +798,13 @@ function paneChat(el) {
   el.innerHTML = `<div class="chat"><div class="msgs"></div>
     <div class="composer"><div class="edit-slot"></div><div class="quote-slot"></div>
       <div class="box"><textarea rows="1" placeholder="Ask about this paper…" enterkeyhint="send"></textarea>
-        <select aria-label="Model"><option value="smart">Smart</option><option value="fast">Fast</option></select>
+        <select aria-label="Model"><option value="smart">Claude</option><option value="fast">Claude Sonnet</option></select>
         <button class="send" aria-label="Send">${ICON.send}</button></div></div></div>`;
   const ta = $("textarea", el), mode = $("select", el), send = $(".send", el);
   mode.value = localStorage.chatMode || "smart"; mode.onchange = () => (localStorage.chatMode = mode.value);
+  fetch("/api/models").then((r) => r.json()).then((ms) => {  // name the models themselves, e.g. "Claude Fable 5.2"
+    for (const o of mode.options) if (ms[o.value]?.label) o.textContent = ms[o.value].label;
+  }).catch(() => {});
   ta.oninput = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 120) + "px"; };
   send.onclick = () => (S.busy ? stopChat() : sendChat(ta.value));
   drawChat(); drawQuote(); setBusy(S.busy);
