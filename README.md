@@ -211,7 +211,7 @@ betaXiv can run on an always-on machine (a Linux workstation, say) so your phone
    betaXiv.app then becomes the laptop's panel for that server: it shows whether the server is running and which version, **Read papers** opens the reading page here, the phone's QR code is right there, and you can start, restart, update (pull the latest version), stop or read the log of the server. From a terminal: `./betaxiv.sh start` opens the tunnel, and `./betaxiv.sh server-status`, `server-start`, `server-restart`, `server-update`, `server-logs` and `server-stop` act on the server. Your `data/` folder on the laptop is then used only offline (see *Offline*).
 
 ### Offline
-On a Mac set up as in *Run it on another machine*, betaXiv also works with no network (on a plane, say). When the Mac can't reach the server for about 20 seconds, betaXiv starts on the Mac by itself, at the same address, and goes back to the server once it can reach it again. The top bar then shows **Offline**, and betaXiv.app says so.
+On a Mac set up as in *Run it on another machine*, betaXiv also works with no network (on a plane, say). Switch on **Local mode** in betaXiv.app (or `./betaxiv.sh local-on`): betaXiv then runs on the Mac, at the same address, with the translation model loaded, and the top bar shows **Offline**. Switch it off (`./betaxiv.sh local-off`) to go back to the server; the model stops with it. It is off by default. To have the Mac switch by itself whenever it can't reach the server for about 20 seconds, set `BETAXIV_OFFLINE_FALLBACK=1`.
 
 Offline, you read PDFs from the Mac (**Upload PDF**), and **Translate** uses a translation model on the Mac, [Hy-MT3-7B](https://huggingface.co/tencent/Hy-MT3-7B-GGUF) from Tencent, through [llama.cpp](https://github.com/ggml-org/llama.cpp). Chat, Overview and Explain need Claude, so the network. What you read or note offline stays in the Mac's own `data/` folder, apart from your library on the server.
 
@@ -221,7 +221,7 @@ Set it up once, while online:
 ./betaxiv.sh offline-setup
 ```
 
-It installs llama.cpp with Homebrew, downloads the model (8.7 GB, into `~/Library/Application Support/betaxiv/models`), and keeps a copy of the libraries the reading page uses (PDF.js, marked, KaTeX). The model starts with the first translation (about 10 seconds), takes about 4 GB of memory while in use, and stops after 10 minutes unused; a word then takes well under a second, a paragraph a few seconds. Set `BETAXIV_OFFLINE_FALLBACK=0` to turn this off, or `BETAXIV_LOCAL_MODEL` to use another GGUF model.
+It installs llama.cpp with Homebrew, downloads the model (8.7 GB, into `~/Library/Application Support/betaxiv/models`), and keeps a copy of the libraries the reading page uses (PDF.js, marked, KaTeX). In local mode the model loads in about 10 seconds and takes about 4 GB of memory; a word then takes well under a second, a paragraph a few seconds. (When the Mac switched by itself, the model starts with the first translation and stops after 10 minutes unused.) Set `BETAXIV_LOCAL_MODEL` to use another GGUF model.
 
 ### Import a library
 Click **Bookmarks** in the top bar, then **⤓ Import library** at the bottom of the left sidebar (under the folder list). This opens the import dialog.

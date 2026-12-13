@@ -92,7 +92,8 @@ MODELS_DIR = os.path.expanduser("~/Library/Application Support/betaxiv/models" i
 LOCAL_MODEL = os.environ.get("BETAXIV_LOCAL_MODEL") or os.path.join(MODELS_DIR, "Hy-MT3-7B-Q8_0.gguf")
 LOCAL_MODEL_PORT = int(os.environ.get("BETAXIV_LOCAL_MODEL_PORT") or 8790)
 LOCAL_MODEL_IDLE = 600  # seconds unused before the model is stopped again
-_local = {"proc": None, "used": 0.0}
+WARM = "--warm" in sys.argv  # local mode: the model loads at once and stays loaded until betaXiv stops
+_local = {"proc": None, "used": 0.0, "state": "off"}  # state: off, loading, ready, failed
 _local_lock = threading.Lock()
 
 
@@ -146,12 +147,14 @@ def local_model_url():
             raise RuntimeError("Offline translation needs llama.cpp (brew install llama.cpp); see the README, \"Offline\".")
         if not os.path.exists(LOCAL_MODEL):
             raise RuntimeError("The offline translation model is not downloaded yet; see the README, \"Offline\".")
+        _local["state"] = "loading"
         _local["proc"] = subprocess.Popen(
             [exe, "-m", LOCAL_MODEL, "--host", "127.0.0.1", "--port", str(LOCAL_MODEL_PORT), "-c", "8192", "-ngl", "99", "--jinja"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         url = "http://127.0.0.1:%d" % LOCAL_MODEL_PORT
         for _ in range(240):  # loading takes a few seconds
             if _local["proc"].poll() is not None:
+                _local["state"] = "failed"
                 raise RuntimeError("The offline translation model did not start.")
             try:
                 with urllib.request.urlopen(url + "/health", timeout=2) as r:
@@ -160,8 +163,27 @@ def local_model_url():
             except Exception:
                 pass
             time.sleep(0.25)
-        threading.Thread(target=_stop_local_model_when_idle, daemon=True).start()
+        _local["state"] = "ready"
+        if not WARM:
+            threading.Thread(target=_stop_local_model_when_idle, daemon=True).start()
         return url
+
+
+def stop_local_model(*_):
+    p = _local["proc"]
+    if p and p.poll() is None:
+        p.terminate()
+        try:
+            p.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            p.kill()
+    _local["proc"], _local["state"] = None, "off"
+
+
+def model_state():
+    if _local["state"] == "off" and not os.path.exists(LOCAL_MODEL):
+        return "missing"
+    return _local["state"]
 
 
 def _stop_local_model_when_idle():
@@ -173,7 +195,7 @@ def _stop_local_model_when_idle():
                 return
             if time.time() - _local["used"] > LOCAL_MODEL_IDLE:
                 p.terminate()
-                _local["proc"] = None
+                _local["proc"], _local["state"] = None, "off"
                 return
 
 
@@ -1257,7 +1279,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json([{"url": p.get("url"), "title": p.get("title", ""), "count": len(p.get("items", [])),
                                         "updated": p.get("updated", 0)} for p in pages if p.get("items")])
             if path == "/api/status":
-                return self.send_json({"offline": OFFLINE})
+                return self.send_json({"offline": OFFLINE, "model": model_state() if OFFLINE else "off"})
             if path == "/api/models":
                 if OFFLINE:
                     return self.send_json({})
@@ -1965,6 +1987,18 @@ def main():
     HTTP_PORT = port
     if OFFLINE:
         print("Offline: reading the PDFs on this computer; Translate uses the model on this computer")
+        import atexit, signal
+        atexit.register(stop_local_model)  # never leave the model running behind betaXiv
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, lambda *_: sys.exit(0))
+        if WARM:
+            def warm():
+                try:
+                    local_model_url()
+                    print("Translation model loaded")
+                except Exception as e:
+                    print("translation model failed to load:", e)
+            threading.Thread(target=warm, daemon=True).start()
     elif not load_db()["papers"]:
         try:
             print("First run: syncing OLMo papers from arXiv…")

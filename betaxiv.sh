@@ -13,6 +13,7 @@
 #   ./betaxiv.sh claude-signin   a long-lived Claude sign-in for a server that is always on (server-signin: on that machine)
 #   ./betaxiv.sh server-status | server-start | server-restart | server-stop | server-update | server-logs   act on that machine.
 #   ./betaxiv.sh offline-setup   (macOS) let this Mac read and translate with no network (see README, "Offline")
+#   ./betaxiv.sh local-on | local-off | local-status   local mode: betaXiv and its translation model run on this Mac
 # Set BETAXIV_PORT to use another port (default 8787).
 set -euo pipefail
 
@@ -87,7 +88,7 @@ stop() {
 
 # Remote mode: an SSH tunnel from localhost:$PORT to betaXiv's owner-only socket there, kept open by a loop.
 # On the same network ssh goes straight there; elsewhere through Tailscale (tailscale nc), so no VPN is needed.
-# When neither way reaches it for a while (no network, say in airplane mode), betaXiv runs here offline
+# With BETAXIV_OFFLINE_FALLBACK=1, when neither way reaches it for a while (no network), betaXiv runs here offline
 # instead, on the same address, until that machine can be reached again (see README, "Offline").
 ts_cli() {
   local b; for b in /opt/homebrew/bin/tailscale /usr/local/bin/tailscale "$HOME/.local/bin/tailscale"; do
@@ -148,13 +149,37 @@ tunnel() {
     done
     # out of reach for 20 s on end, so a short drop does not switch you to the offline library
     [ -n "$down_since" ] || down_since=$SECONDS
-    if [ $((SECONDS - down_since)) -ge 20 ] && [ "${BETAXIV_OFFLINE_FALLBACK:-1}" != 0 ]; then
+    if [ $((SECONDS - down_since)) -ge 20 ] && [ "${BETAXIV_OFFLINE_FALLBACK:-0}" = 1 ]; then
       offline_until_reachable; down_since=""; continue
     fi
     sleep 5
   done
 }
+# Local mode (switched on in betaXiv.app, or local-on): betaXiv runs on this Mac, offline, with the translation
+# model loaded, instead of opening the other machine. Off by default; data/local_mode marks it on.
+LOCAL_FLAG="$DIR/data/local_mode"
+local_mode() { [ -f "$LOCAL_FLAG" ]; }
+local_start() {
+  need tmux "Install it with: brew install tmux"
+  if running; then echo "betaXiv runs on this Mac (local mode) at $URL"; return; fi
+  if up; then echo "Something else is already serving $URL. Stop it first, or set BETAXIV_PORT." >&2; exit 1; fi
+  tmux new-session -d -s "$SESSION" -c "$DIR" "export PATH='$PATH'; exec python3 -u server.py --port $PORT --offline --warm"
+  for _ in $(seq 1 40); do up && break; sleep 0.5; done
+  up || { echo "betaXiv did not start; see ./betaxiv.sh logs" >&2; exit 1; }
+  echo "Loading the translation model…"
+  local st=""
+  for _ in $(seq 1 120); do  # about 10 s, longer the first time
+    st="$(curl -s "$URL/api/status" | sed -n 's/.*"model": *"\([a-z]*\)".*/\1/p')"
+    case "$st" in ready|failed|missing) break ;; esac; sleep 0.5
+  done
+  case "$st" in
+    ready) echo "betaXiv runs on this Mac (local mode) at $URL, translation model loaded" ;;
+    missing) echo "betaXiv runs on this Mac (local mode), but the translation model isn't downloaded: ./betaxiv.sh offline-setup" ;;
+    *) echo "betaXiv runs on this Mac (local mode), but the translation model did not load (is llama.cpp installed? ./betaxiv.sh offline-setup)" ;;
+  esac
+}
 remote_start() {
+  if local_mode; then local_start; return; fi
   need tmux "Install it with: brew install tmux"
   ts_start  # for the way through Tailscale
   if running; then echo "betaXiv (on $REMOTE) is open at $URL"; return; fi
@@ -260,6 +285,10 @@ case "${1:-status}" in
   where) echo "$REMOTE" ;;
   claude-signin) claude_signin ;;
   offline-setup) offline_setup ;;
+  local-on) mkdir -p "$DIR/data"; touch "$LOCAL_FLAG"; running && tmux kill-session -t "$SESSION"; sleep 1; local_start ;;
+  local-off) rm -f "$LOCAL_FLAG"; running && tmux kill-session -t "$SESSION"; sleep 1
+             if [ -n "$REMOTE" ]; then remote_start; else echo "Local mode off"; fi ;;
+  local-status) if local_mode; then echo on; else echo off; fi ;;
   claude-save) claude_save ;;  # only the paste-and-save step  # the machine betaXiv runs on, empty if this one (for the Mac app)
   phone) running || start; osascript -l JavaScript "$DIR/app/phone-qr.js" "$URL" "$DIR/app/icon.png" ;;
   *) sed -n '2,15p' "$0"; exit 1 ;;

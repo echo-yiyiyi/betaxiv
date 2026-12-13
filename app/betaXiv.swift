@@ -21,6 +21,8 @@ final class Model: ObservableObject {
     @Published var problem: String?   // what went wrong last
     @Published var phone: Phone?
     @Published var log = ""
+    @Published var local = false       // local mode: betaXiv and its translation model run on this Mac
+    @Published var localModel = ""     // the model's state then: loading, ready, failed, missing
     private var hostKnown = false
 
     struct Phone: Equatable { var tailscale: Bool; var sharing: Bool; var dns: String; var url: String }
@@ -67,6 +69,14 @@ final class Model: ObservableObject {
             host = await sh(["where"]).1.trimmingCharacters(in: .whitespacesAndNewlines)
             hostKnown = true
         }
+        local = await sh(["local-status"]).1.hasPrefix("on")
+        if local {
+            let st = await status()
+            state = st == nil ? .stopped("") : .offline
+            localModel = st?["model"] as? String ?? ""
+            phone = nil
+            return
+        }
         if remote {
             let (code, out) = await sh(["server-status"])
             let lines = out.split(separator: "\n").map(String.init)
@@ -88,13 +98,19 @@ final class Model: ObservableObject {
         if state.isRunning { await loadPhone() } else { phone = nil }
     }
 
-    func offlineHere() async -> Bool {
-        guard let u = URL(string: base + "/api/status") else { return false }
+    func status() async -> [String: Any]? {
+        guard let u = URL(string: base + "/api/status") else { return nil }
         var r = URLRequest(url: u)
         r.timeoutInterval = 3
-        guard let (data, _) = try? await URLSession.shared.data(for: r),
-              let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
-        return j["offline"] as? Bool ?? false
+        guard let (data, _) = try? await URLSession.shared.data(for: r) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+
+    func offlineHere() async -> Bool { await status()?["offline"] as? Bool ?? false }
+
+    func setLocal(_ on: Bool) {
+        act(on ? "Starting local mode and loading the translation model…" : "Leaving local mode…",
+            [on ? "local-on" : "local-off"])
     }
 
     func loadPhone() async {
@@ -123,7 +139,7 @@ final class Model: ObservableObject {
         }
     }
 
-    func start() { act("Starting…", remote ? ["server-start"] : ["start"]) }
+    func start() { act("Starting…", local ? ["start"] : remote ? ["server-start"] : ["start"]) }
     func stop() { act("Stopping…", remote ? ["server-stop"] : ["stop"]) }
     func restart() { act("Restarting…", remote ? ["server-restart"] : ["restart"]) }
     func update() { act("Updating to the latest version…", ["server-update"]) }
@@ -209,14 +225,21 @@ struct Panel: View {
         case .running: return "Running on \(m.place)"
         case .stopped: return "Stopped on \(m.place)"
         case .unreachable: return "Can't reach \(m.place)"
-        case .offline: return "Offline · reading on this Mac"
+        case .offline: return m.local ? "Local mode · on this Mac" : "Offline · reading on this Mac"
         }
     }
     var detail: String {
         switch m.state {
         case .running(let v), .stopped(let v): return v
         case .unreachable: return "Check the campus network, VPN or Tailscale."
-        case .offline: return "Can't reach \(m.place). Translate uses the model on this Mac."
+        case .offline:
+            if !m.local { return "Can't reach \(m.place). Translate uses the model on this Mac." }
+            switch m.localModel {
+            case "ready": return "Translation model loaded"
+            case "loading": return "Loading the translation model…"
+            case "missing": return "Translation model not downloaded: run ./betaxiv.sh offline-setup"
+            default: return "Translation model not loaded"
+            }
         case .checking: return ""
         }
     }
@@ -231,7 +254,8 @@ struct Panel: View {
             .keyboardShortcut(.defaultAction)
             .disabled(!m.state.canRead)
             if m.state.isRunning { phoneCard }
-            serverCard
+            if m.local { localCard } else { serverCard }
+            if m.remote { localSwitch }
         }
         .padding(20)
         .frame(width: 460)
@@ -301,6 +325,36 @@ struct Panel: View {
             } else {
                 Text("Loading…").font(.callout).foregroundStyle(.secondary)
             }
+        }
+    }
+
+    // local mode: for a plane or anywhere without the network; off by default
+    var localSwitch: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle(isOn: Binding(get: { m.local }, set: { m.setLocal($0) })) {
+                Text("Local mode").font(.callout.weight(.semibold))
+            }
+            .toggleStyle(.switch)
+            .disabled(m.busy != nil)
+            Text(m.local
+                 ? "betaXiv and the translation model run on this Mac. Turn it off to go back to \(m.host)."
+                 : "For no network: betaXiv runs on this Mac with the translation model loaded (about 4 GB of memory). You read PDFs from this Mac; chat and Overview need the network.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 4)
+    }
+
+    var localCard: some View {
+        Card(title: "This Mac", icon: "laptopcomputer", trailing: "local mode") {
+            Text("Your library stays on \(m.host). Here you open PDFs from this Mac with Upload PDF, and Translate works without the network. What you read or note here stays on this Mac.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if case .stopped = m.state {
+                Button { m.start() } label: { Label("Start", systemImage: "play.fill") }.buttonStyle(.borderedProminent)
+            }
+            if let b = m.busy {
+                HStack(spacing: 6) { ProgressView().controlSize(.small); Text(b).font(.caption).foregroundStyle(.secondary) }
+            }
+            if let e = m.problem { Text(e).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
         }
     }
 
