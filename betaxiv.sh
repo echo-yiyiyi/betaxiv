@@ -120,6 +120,16 @@ offline_setup() {
   python3 "$DIR/server.py" --prefetch
   echo "Ready: with no network, betaXiv runs on this Mac by itself (PDFs you upload here, and Translate)."
 }
+# What you did in local mode goes to your library on the server once the Mac reaches it (README, "Offline").
+# Run whenever the tunnel connects; it sends only what changed, and tries again every 5 minutes if something failed.
+sync_up_when_connected() {
+  [ -s "$DIR/data/papers.json" ] || return 0
+  ( for _ in $(seq 1 30); do up && break; sleep 1; done
+    for _ in $(seq 1 12); do
+      { echo "$(date '+%F %T')"; python3 "$DIR/server.py" --sync-up; } >>"$DIR/data/sync.log" 2>&1 && break
+      sleep 300
+    done ) &
+}
 offline_until_reachable() {
   echo "$(date +%T) can't reach $REMOTE: betaXiv runs offline on this computer"
   python3 -u "$DIR/server.py" --port "$PORT" --offline &
@@ -144,6 +154,7 @@ tunnel() {
       down_since=""
       echo "$(date +%T) connected to $REMOTE ($via)"
       python3 "$DIR/server.py" --prefetch >/dev/null 2>&1 &  # keep the pages' libraries here too, for offline
+      sync_up_when_connected
       ssh "${REMOTE_OPTS[@]}" -N -L "$PORT:$home/$rdir/data/betaxiv.sock" -L "$((PORT + 1)):127.0.0.1:$((PORT + 1))" "$REMOTE"
       echo "$(date +%T) connection to $REMOTE closed ($via)"
     done
@@ -287,7 +298,12 @@ case "${1:-status}" in
   offline-setup) offline_setup ;;
   local-on) mkdir -p "$DIR/data"; touch "$LOCAL_FLAG"; running && tmux kill-session -t "$SESSION"; sleep 1; local_start ;;
   local-off) rm -f "$LOCAL_FLAG"; running && tmux kill-session -t "$SESSION"; sleep 1
-             if [ -n "$REMOTE" ]; then remote_start; else echo "Local mode off"; fi ;;
+             if [ -z "$REMOTE" ]; then echo "Local mode off"; exit; fi
+             if (remote_start); then  # a subshell: remote_start exits when it cannot connect
+               python3 "$DIR/server.py" --sync-up || echo "The rest syncs by itself once $REMOTE can be reached."
+             else
+               echo "No connection to $REMOTE now: what you did in local mode syncs by itself once it can be reached."
+             fi ;;
   local-status) if local_mode; then echo on; else echo off; fi ;;
   claude-save) claude_save ;;  # only the paste-and-save step  # the machine betaXiv runs on, empty if this one (for the Mac app)
   phone) running || start; osascript -l JavaScript "$DIR/app/phone-qr.js" "$URL" "$DIR/app/icon.png" ;;

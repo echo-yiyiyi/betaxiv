@@ -16,14 +16,31 @@
 }
 .betaxiv-card .bx-title { display: flex; align-items: center; gap: 7px; margin: 2px 0 8px; font-size: 18.2px; font-weight: 700; color: #1670a6; }
 .betaxiv-card .bx-title img { width: 20px; height: 20px; border-radius: 4px; }
+.betaxiv-card { position: relative; }
 .betaxiv-card .bx-row { display: flex; gap: 8px; margin-bottom: 4px; }
-.betaxiv-card .bx-go, .betaxiv-card .bx-state {
-  display: flex; align-items: center; justify-content: center; box-sizing: border-box; height: 32px; margin: 0;
-  padding: 0 12px; border: 1px solid #000; border-radius: 999px; background: #fff; color: #000;
-  font: inherit; font-size: 13px; white-space: nowrap;
+.betaxiv-card .bx-go, .betaxiv-card .bx-save {
+  display: flex; align-items: center; justify-content: center; gap: 5px; box-sizing: border-box; height: 32px; margin: 0;
+  padding: 0 12px; border: 1px solid #ddd; border-radius: 999px; background: #fff; color: #000;
+  font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer;
 }
-.betaxiv-card .bx-go { flex: 1; border-color: #1670a6; background: #1670a6; color: #fff; cursor: pointer; font-weight: 600; }
+.betaxiv-card .bx-go { flex: 1; border-color: #1670a6; background: #1670a6; color: #fff; font-weight: 600; }
 .betaxiv-card .bx-go:hover { border-color: #125d8a; background: #125d8a; }
-.betaxiv-card .bx-state { flex: none; border-color: #ddd; }
-.betaxiv-card.bx-off .bx-state { color: #a15c00; }
+.betaxiv-card .bx-save { flex: none; font-weight: 500; }
+.betaxiv-card .bx-save:hover { background: #f4f4f4; }
+.betaxiv-card .bx-save.on { color: #1670a6; border-color: #a9cbe0; }
+.betaxiv-card .bx-save:disabled { cursor: default; opacity: .7; }
+.betaxiv-card.bx-off .bx-save { color: #a15c00; }
+.betaxiv-card .bx-menu {
+  position: absolute; z-index: 20; left: 1em; right: 1em; top: calc(100% - 4px); padding: 6px 0;
+  border: 1px solid #ddd; border-radius: 8px; background: #fff; box-shadow: 0 4px 14px rgba(0, 0, 0, .12); font-size: 13px;
+}
+.betaxiv-card .bx-menu[hidden] { display: none; }
+.betaxiv-card .bx-mhead { padding: 2px 12px 4px; color: #666; font-size: 12px; }
+.betaxiv-card .bx-menu label { display: flex; align-items: center; gap: 8px; padding: 4px 12px; cursor: pointer; }
+.betaxiv-card .bx-menu label:hover { background: #f4f4f4; }
+.betaxiv-card .bx-menu input[type=checkbox] { margin: 0; accent-color: #1670a6; }
+.betaxiv-card .bx-new { display: block; box-sizing: border-box; width: calc(100% - 24px); margin: 6px 12px; padding: 4px 8px;
+  border: 1px solid #ddd; border-radius: 6px; font: inherit; font-size: 13px; }
+.betaxiv-card .bx-remove { display: block; width: 100%; padding: 6px 12px 2px; border: 0; border-top: 1px solid #eee;
+  background: none; color: #a33; font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
 @media print { .betaxiv-open, .betaxiv-card { display: none; } }

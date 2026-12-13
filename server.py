@@ -134,6 +134,176 @@ def prefetch_vendor():
     return len(got)
 
 
+# ----------------------------------------------------------------- syncing local mode back
+# What you do in local mode (Mac, offline) goes back to your library on the server when the Mac reaches it again:
+# new papers (with their PDF), highlights and notes, bookmark / status / folders / tags, and how far you read.
+# Only what changed here since the last sync is sent, so nothing is sent twice and nothing done on the server is undone.
+SYNC_FIELDS = ("bookmarked", "status", "liked", "folders", "tags")
+SYNC_STATE = os.path.join(DATA, "sync_state.json")
+
+
+def _digest(x):
+    return hashlib.sha256(json.dumps(x, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+
+
+def merge_in(body):
+    """Server side: apply one paper's changes from local mode."""
+    pid = safe_id(str(body.get("id", "")))
+    with _lock:
+        db = load_db()
+        p = db["papers"].get(pid)
+        if p is None:
+            return {"error": "unknown paper", "id": pid}
+        f = body.get("fields") or {}
+        promote(p)
+        if "bookmarked" in f:
+            p["bookmarked"] = bool(f["bookmarked"])
+        if "liked" in f and bool(f["liked"]) != bool(p.get("liked")):
+            p["liked"] = bool(f["liked"])
+            p["likes"] = max(0, p.get("likes", 0) + (1 if p["liked"] else -1))
+        if f.get("status") in ("", "to-read", "reading", "read"):
+            p["status"] = f["status"]
+        for k in ("folders", "tags"):  # what you added here is added there; what you removed here is removed there
+            if k in f:
+                cur = set(p.get(k) or [])
+                p[k] = sorted((cur | set(f[k].get("add", []))) - set(f[k].get("remove", [])))
+        for fo in p.get("folders", []):
+            if fo not in db.setdefault("folders", []):
+                db["folders"].append(fo)
+        save_db(db)
+        d = paper_dir(pid)
+        if body.get("annotations") or body.get("deleted"):
+            af = os.path.join(d, "annotations.json")
+            anns = {a["id"]: a for a in read_json(af, [])}
+            for a in body.get("annotations") or []:
+                if isinstance(a, dict) and a.get("id"):
+                    anns[a["id"]] = a
+            for i in body.get("deleted") or []:
+                anns.pop(i, None)
+            write_json(af, sorted(anns.values(), key=lambda a: (a.get("page", 0), a.get("ts", 0))))
+        if isinstance(body.get("notes"), str):
+            nf = os.path.join(d, "notes.md")
+            cur = open(nf).read() if os.path.exists(nf) else ""
+            if not cur.strip() or _digest(cur) == body.get("notes_base"):
+                text = body["notes"]  # unchanged there since the last sync: take this version
+            else:  # changed in both places: keep both
+                text = cur.rstrip() + "\n\n---\n*Written in local mode:*\n\n" + body["notes"]
+            with open(nf, "w") as fh:
+                fh.write(text[:200000])
+        pos = body.get("position")
+        if isinstance(pos, dict):
+            pf = os.path.join(d, "position.json")
+            if pos.get("t", 0) > read_json(pf, {}).get("t", 0):
+                write_json(pf, pos)
+    return {"ok": True, "id": pid}
+
+
+def brief(pid):
+    """What betaXiv knows about a paper, for the extension's card on arXiv."""
+    db = load_db()
+    p = db["papers"].get(pid) or db["papers"].get(base_id(pid))
+    out = {"known": bool(p), "all_folders": db.get("folders", [])}
+    if p:
+        d = os.path.join(PAPERS_DIR, base_id(p["id"]).replace("/", "_"))
+        out.update({"id": p["id"], "library": p.get("source") == "library", "bookmarked": bool(p.get("bookmarked")),
+                    "status": p.get("status") or "", "folders": p.get("folders", []),
+                    "position": read_json(os.path.join(d, "position.json"), None)})
+    return out
+
+
+def save_paper(body):
+    """Bookmark an arXiv paper and choose its folders, from the extension's card; adds it to the library first if needed."""
+    pid = safe_id(str(body.get("id", "")))
+    db = load_db()
+    if pid not in db["papers"] and base_id(pid) not in db["papers"]:
+        if not sync(ids=[pid]):
+            return {"error": "Could not get this paper from arXiv"}
+    with _lock:
+        db = load_db()
+        p = db["papers"].get(pid) or db["papers"][base_id(pid)]
+        promote(p)
+        if "bookmarked" in body:
+            p["bookmarked"] = bool(body["bookmarked"])
+        if isinstance(body.get("folders"), list):
+            p["folders"] = sorted({str(f).strip()[:80] for f in body["folders"] if str(f).strip()})
+            for f in p["folders"]:
+                if f not in db.setdefault("folders", []):
+                    db["folders"].append(f)
+        save_db(db)
+    return brief(p["id"])
+
+
+def sync_up(base="http://localhost:8787"):
+    """Mac side: send what changed in local mode to the server at base (reached through the tunnel)."""
+    def call(path, data=None, raw=None, headers=None):
+        req = urllib.request.Request(base + path, data=raw if raw is not None else (json.dumps(data).encode() if data is not None else None),
+                                     headers={"Content-Type": "application/json", **(headers or {})})
+        with urllib.request.urlopen(req, timeout=120) as r:
+            return json.load(r)
+    if call("/api/status").get("offline"):
+        return {"skipped": "not connected to the server"}
+    lock = os.path.join(DATA, "sync.lock")
+    try:
+        os.mkdir(lock)  # one sync at a time
+    except FileExistsError:
+        if time.time() - os.path.getmtime(lock) < 600:
+            return {"skipped": "another sync is running"}
+    try:
+        state = read_json(SYNC_STATE, {})
+        sent, failed = [], []
+        for pid, p in load_db()["papers"].items():
+            if pid.startswith("web-"):
+                continue
+            d = os.path.join(PAPERS_DIR, base_id(pid).replace("/", "_"))
+            st = state.get(pid, {})
+            fields = {k: p.get(k) for k in SYNC_FIELDS}
+            anns = {a["id"]: a for a in read_json(os.path.join(d, "annotations.json"), []) if a.get("id")}
+            nf = os.path.join(d, "notes.md")
+            notes = open(nf).read() if os.path.exists(nf) else ""
+            pos = read_json(os.path.join(d, "position.json"), None)
+            body = {"id": pid, "fields": {}}
+            old = st.get("fields", {})
+            for k in ("bookmarked", "status", "liked"):
+                if fields[k] != old.get(k) and (k in old or fields[k]):
+                    body["fields"][k] = fields[k] or ("" if k == "status" else False)
+            for k in ("folders", "tags"):
+                now, was = set(fields[k] or []), set(old.get(k) or [])
+                if now != was:
+                    body["fields"][k] = {"add": sorted(now - was), "remove": sorted(was - now)}
+            seen = st.get("ann", {})
+            body["annotations"] = [a for i, a in anns.items() if seen.get(i) != _digest(a)]
+            body["deleted"] = [i for i in seen if i not in anns]
+            if _digest(notes) != st.get("notes", _digest("")):
+                body["notes"], body["notes_base"] = notes, st.get("notes", "")
+            if pos and pos.get("t", 0) > st.get("pos_t", 0):
+                body["position"] = pos
+            if not (body["fields"] or body["annotations"] or body["deleted"] or "notes" in body or "position" in body):
+                continue
+            try:
+                if not call("/api/brief/" + urllib.parse.quote(pid)).get("known"):  # not in the library there yet
+                    pdf = os.path.join(d, "paper.pdf")
+                    if p.get("local") and os.path.exists(pdf):
+                        meta = {k: p.get(k) for k in ("title", "abstract", "authors", "date") if p.get(k)}
+                        with open(pdf, "rb") as fh:
+                            call("/api/upload-pdf?meta=" + urllib.parse.quote(json.dumps(meta)), raw=fh.read(),
+                                 headers={"Content-Type": "application/pdf", "Origin": base})
+                    else:
+                        call("/api/sync", {"ids": base_id(pid)})
+                r = call("/api/merge", body)
+                if r.get("error"):
+                    raise RuntimeError(r["error"])
+            except Exception as e:
+                failed.append("%s (%s)" % (p.get("title") or pid, e))
+                continue
+            state[pid] = {"fields": fields, "ann": {i: _digest(a) for i, a in anns.items()}, "notes": _digest(notes),
+                          "pos_t": (pos or {}).get("t", 0)}
+            write_json(SYNC_STATE, state)
+            sent.append(p.get("title") or pid)
+        return {"sent": sent, "failed": failed}
+    finally:
+        os.rmdir(lock)
+
+
 def local_model_url():
     """The local translation model's address, starting it if needed (a few seconds the first time)."""
     with _local_lock:
@@ -1313,15 +1483,7 @@ class Handler(SimpleHTTPRequestHandler):
                                        "discover_query": db.get("discover_query")})
             m = re.fullmatch(r"/api/brief/(.+)", path)
             if m:  # what betaXiv knows about a paper, for the extension's card on arXiv; changes nothing
-                pid = safe_id(m.group(1))
-                papers = load_db()["papers"]
-                p = papers.get(pid) or papers.get(base_id(pid))
-                if not p:
-                    return self.send_json({"known": False})
-                d = os.path.join(PAPERS_DIR, base_id(p["id"]).replace("/", "_"))
-                return self.send_json({"known": True, "library": p.get("source") == "library",
-                                       "bookmarked": bool(p.get("bookmarked")), "status": p.get("status") or "",
-                                       "position": read_json(os.path.join(d, "position.json"), None)})
+                return self.send_json(brief(safe_id(m.group(1))))
             m = re.fullmatch(r"/api/paper/(.+)/structure", path)
             if m:
                 try:
@@ -1580,6 +1742,12 @@ class Handler(SimpleHTTPRequestHandler):
                 return
         try:
             body = self.body_json()
+            if path == "/api/save":
+                return self.send_json(save_paper(body))
+            if path == "/api/merge":
+                if not self.is_desktop():
+                    return self.send_json({"error": "only from your own computer"}, 403)
+                return self.send_json(merge_in(body))
             if path == "/api/sync":
                 raw = [i for i in re.split(r"[\s,]+", body.get("ids", "")) if i.strip()]
                 ids = [safe_id(re.sub(r"^(https?://)?(www\.)?(arxiv|alphaxiv)\.org/(abs|pdf|overview)/", "", i).removesuffix(".pdf")) for i in raw]
@@ -1977,6 +2145,19 @@ SOCKET_PATH = os.path.join(DATA, "betaxiv.sock")
 
 
 def main():
+    if "--sync-up" in sys.argv:  # send what changed in local mode to the server (see sync_up)
+        try:
+            r = sync_up("http://localhost:%s" % os.environ.get("BETAXIV_PORT", "8787"))
+        except OSError as e:
+            print("Sync skipped: can't reach your library (%s)" % getattr(e, "reason", e))
+            return sys.exit(2)
+        if r.get("skipped"):
+            print("Sync skipped: %s" % r["skipped"])
+            return sys.exit(2)  # so the background sync tries again later
+        print("Synced %d paper(s) to your library%s" % (len(r["sent"]), (": " + "; ".join(r["sent"][:8])) if r["sent"] else ""))
+        for f in r["failed"]:
+            print("Not synced yet:", f)
+        return sys.exit(1 if r["failed"] else 0)
     if "--prefetch" in sys.argv:  # keep the pages' libraries here, for reading offline
         n = prefetch_vendor()
         return print("kept %d libraries (and their fonts) in %s" % (n, VENDOR_DIR))

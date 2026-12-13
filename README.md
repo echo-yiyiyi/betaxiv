@@ -71,8 +71,8 @@ To install it:
 
 How to use it:
 - **On an arXiv abstract page**:
-  - A floating **Open in betaXiv** button appears at the bottom right.
-  - A **View in betaXiv** link appears in the *Access Paper* list.
+  - A **betaXiv** box at the top of the right-hand column: **Open in betaXiv** (or **Continue p.N** where you left off), and **Bookmark**, which adds the paper to your library and opens a folder list (tick folders, or type a new one).
+  - Pages without that column get a floating **Open in betaXiv** button instead.
 - **Toolbar icon**:
   - On an arXiv or alphaXiv paper page (abstract, PDF or HTML), it opens that paper.
   - On any other page, it opens betaXiv and asks whether to save that page.
@@ -213,7 +213,7 @@ betaXiv can run on an always-on machine (a Linux workstation, say) so your phone
 ### Offline
 On a Mac set up as in *Run it on another machine*, betaXiv also works with no network (on a plane, say). Switch on **Local mode** in betaXiv.app (or `./betaxiv.sh local-on`): betaXiv then runs on the Mac, at the same address, with the translation model loaded, and the top bar shows **Offline**. Switch it off (`./betaxiv.sh local-off`) to go back to the server; the model stops with it. It is off by default. To have the Mac switch by itself whenever it can't reach the server for about 20 seconds, set `BETAXIV_OFFLINE_FALLBACK=1`.
 
-Offline, you read PDFs from the Mac (**Upload PDF**), and **Translate** uses a translation model on the Mac, [Hy-MT3-7B](https://huggingface.co/tencent/Hy-MT3-7B-GGUF) from Tencent, through [llama.cpp](https://github.com/ggml-org/llama.cpp). Chat, Overview and Explain need Claude, so the network. What you read or note offline stays in the Mac's own `data/` folder, apart from your library on the server.
+Offline, you read PDFs from the Mac (**Upload PDF**), and **Translate** uses a translation model on the Mac, [Hy-MT3-7B](https://huggingface.co/tencent/Hy-MT3-7B-GGUF) from Tencent, through [llama.cpp](https://github.com/ggml-org/llama.cpp). Chat, Overview and Explain need Claude, so the network. What you do in local mode goes to your library on the server when you switch it off: new PDFs, highlights and translations, notes, bookmarks, status, folders, tags and where you stopped reading. If the Mac has no network then, it syncs by itself once it reaches the server again (retrying every 5 minutes if needed; `data/sync.log` says what was sent). Only changes are sent, so nothing done on the server meanwhile is undone; if a paper's notes changed in both places, both versions are kept. To sync by hand: `python3 server.py --sync-up`.
 
 Set it up once, while online:
 

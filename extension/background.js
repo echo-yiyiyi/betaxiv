@@ -65,6 +65,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   const tab = sender.tab?.id;
   (async () => {
     if (msg.op === "brief") return api("/api/brief/" + encodeURIComponent(msg.id));  // the card on arXiv pages
+    if (msg.op === "save") return api("/api/save", { ...msg.body, id: msg.id });  // its Bookmark button
     if (msg.op === "load") {
       const d = await api("/api/webnotes?url=" + encodeURIComponent(msg.url));
       badge(tab, d.items?.length);

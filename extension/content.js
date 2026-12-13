@@ -1,5 +1,5 @@
-// On arXiv paper pages: a betaXiv card at the top of the right-hand column (whether the paper is in your
-// library and where you left off, and a button to open it). Pages without that column get a floating button.
+// On arXiv paper pages: a betaXiv card at the top of the right-hand column: open the paper (or continue where
+// you left off), and bookmark it into your library and its folders. Pages without that column get a floating button.
 // With "open automatically" turned on in the options, abstract pages go straight to betaXiv.
 (async () => {
   const open = (replace) => chrome.runtime.sendMessage({ type: "open", url: location.href, replace });
@@ -25,22 +25,69 @@
   const card = document.createElement("div");
   card.className = "betaxiv-card";
   // laid out like the other boxes in arXiv's sidebar: a title with the logo, then one row of buttons
-  card.innerHTML = `<div class="bx-title"><img alt="" src="${icon}">betaXiv</div><div class="bx-row"><button class="bx-go" type="button"><span>Open in betaXiv</span></button>
-    <span class="bx-state">…</span></div>`;
+  const star = (on) => `<svg viewBox="0 0 24 24" width="14" height="14" fill="${on ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 3h12v18l-6-4-6 4z"/></svg>`;
+  card.innerHTML = `<div class="bx-title"><img alt="" src="${icon}">betaXiv</div>
+    <div class="bx-row"><button class="bx-go" type="button"><span>Open in betaXiv</span></button>
+    <button class="bx-save" type="button" disabled>${star(false)}<span>Bookmark</span></button></div>
+    <div class="bx-menu" hidden></div>`;
   card.querySelector(".bx-go").onclick = () => open(false);
   column.prepend(card);
 
-  // what your betaXiv knows about this paper (asked through the extension's background; nothing is changed)
   const id = (location.pathname.match(/^\/abs\/(.+?)(?:v\d+)?$/) || [])[1];
-  const state = card.querySelector(".bx-state"), go = card.querySelector(".bx-go");
-  const show = (word, full) => { state.textContent = word; state.title = full; };
-  if (!id) return show("Yours", "Your own reader");
-  const r = await chrome.runtime.sendMessage({ type: "bx", op: "brief", id }).catch(() => null);
-  if (!r?.ok) { card.classList.add("bx-off"); return show("Off", "betaXiv isn't running"); }
-  const b = r.data || {};
-  const page = b.position && (b.position.page > 1 || b.position.frac > 0.05) ? b.position.page : 0;
-  const status = { reading: "Reading", read: "Read", "to-read": "To read" }[b.status] || "";
-  if (!b.known || !b.library) show("New", "Not in your library yet");
-  else show(status || "Saved", [status || (b.bookmarked ? "Saved" : "In your library"), page && `page ${page}`].filter(Boolean).join(" · "));
-  if (page) go.querySelector("span").textContent = `Continue p.${page}`;
+  const go = card.querySelector(".bx-go"), save = card.querySelector(".bx-save"), menu = card.querySelector(".bx-menu");
+  if (!id) return;
+  const ask = async (op, extra) => {
+    const r = await chrome.runtime.sendMessage({ type: "bx", op, id, ...extra }).catch(() => null);
+    if (!r?.ok || r.data?.error) throw new Error(r?.data?.error || r?.error || "betaXiv isn't running");
+    return r.data;
+  };
+  let b;
+  const render = () => {
+    const page = b.position && (b.position.page > 1 || b.position.frac > 0.05) ? b.position.page : 0;
+    go.querySelector("span").textContent = page ? `Continue p.${page}` : "Open in betaXiv";
+    const on = !!(b.known && b.library && b.bookmarked);
+    save.classList.toggle("on", on);
+    save.innerHTML = `${star(on)}<span>${on ? "Saved" : "Bookmark"}</span>`;
+    save.title = on ? (b.folders?.length ? "In " + b.folders.join(", ") : "Bookmarked") + ": click to choose folders" : "Bookmark this paper in betaXiv";
+    save.disabled = false;
+  };
+  // the folder list that opens under the row once the paper is bookmarked
+  const showMenu = () => {
+    const mine = new Set(b.folders || []);
+    const all = [...new Set([...(b.all_folders || []), ...mine])];
+    const esc = (t) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+    menu.innerHTML = `<div class="bx-mhead">Folders</div>` +
+      all.map((f) => `<label><input type="checkbox" value="${esc(f)}" ${mine.has(f) ? "checked" : ""}><span>${esc(f)}</span></label>`).join("") +
+      `<input class="bx-new" placeholder="New folder…" maxlength="80"><button class="bx-remove" type="button">Remove bookmark</button>`;
+    menu.hidden = false;
+    const setFolders = async (list) => { b = await ask("save", { body: { bookmarked: true, folders: list } }); render(); };
+    menu.querySelectorAll("input[type=checkbox]").forEach((c) => c.onchange = () =>
+      setFolders([...menu.querySelectorAll("input[type=checkbox]:checked")].map((x) => x.value)).catch(fail));
+    const nf = menu.querySelector(".bx-new");
+    nf.onkeydown = async (e) => {
+      if (e.key !== "Enter" || !nf.value.trim()) return;
+      await setFolders([...(b.folders || []), nf.value.trim()]).catch(fail);
+      showMenu();
+      menu.querySelector(".bx-new").focus();
+    };
+    menu.querySelector(".bx-remove").onclick = async () => {
+      b = await ask("save", { body: { bookmarked: false } }).catch(fail) || b;
+      menu.hidden = true; render();
+    };
+  };
+  const fail = (e) => { save.title = e.message; save.querySelector("span").textContent = "Try again"; save.disabled = false; };
+  save.onclick = async () => {
+    if (!menu.hidden) { menu.hidden = true; return; }
+    if (!(b.known && b.library && b.bookmarked)) {
+      save.disabled = true; save.querySelector("span").textContent = "Saving…";
+      try { b = await ask("save", { body: { bookmarked: true } }); } catch (e) { return fail(e); }
+      render();
+    }
+    showMenu();
+  };
+  document.addEventListener("click", (e) => { if (!card.contains(e.target)) menu.hidden = true; });
+
+  try { b = await ask("brief"); render(); } catch (e) {
+    card.classList.add("bx-off"); save.querySelector("span").textContent = "Offline"; save.title = e.message;
+  }
 })();
