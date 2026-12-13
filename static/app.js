@@ -909,7 +909,12 @@ function closeSide() { $("#paper").classList.add("side-closed"); $$("#rail butto
 
 function openSideMenu(anchor) {
   const items = {
-    chat: [["New chat", async () => { await api.post(`/api/chat/${state.paper.id}/reset`); state.paper.chat = { messages: [] }; tabChat(); }],
+    chat: [["New chat", async () => {
+        const had = state.paper.chat.messages.length;
+        state.paper.chat = await api.post(`/api/chat/${state.paper.id}/reset`); tabChat();
+        if (had) toast("The earlier chat is kept in History");
+      }],
+      [`History${state.paper?.chat?.archive?.length ? ` (${state.paper.chat.archive.length})` : ""}`, () => chatHistory()],
       ["Copy chat as Markdown", () => { const md = state.paper.chat.messages.map((m) => (m.role === "user" ? `**You:** ${m.quote ? `> ${m.quote}\n\n` : ""}${m.text}` : `**betaXiv AI:**\n\n${answerMarkdown(m.text)}`)).join("\n\n---\n\n"); navigator.clipboard.writeText(md).then(() => toast("Chat copied")); }]],
     skim: [["Skim again", () => runSkim(true)], [state.skimOn ? "Hide marks on the PDF" : "Show marks on the PDF", () => setSkim(!state.skimOn)]],
     notes: [["Copy notes as Markdown", () => $("#exp-notes")?.click()]],
@@ -1720,8 +1725,10 @@ function tabChat() {
   const msgs = $("#msgs");
   if (!p.chat.messages.length) {
     msgs.innerHTML = `<div class="chat-hello"><div class="logo">β</div><h3>What would you like to know?</h3><div class="muted">Answers cite the exact sentences, sections and tables they come from.</div></div>
-      <div class="suggest-grid">${SUGGEST.map(([i, s]) => `<button><span class="si">${i}</span><span>${esc(s)}</span></button>`).join("")}</div>`;
+      <div class="suggest-grid">${SUGGEST.map(([i, s]) => `<button><span class="si">${i}</span><span>${esc(s)}</span></button>`).join("")}</div>
+      ${p.chat.archive?.length ? `<button class="hist-link" id="hist-link">🕘 Earlier chats (${p.chat.archive.length})</button>` : ""}`;
     $$(".suggest-grid button", msgs).forEach((b) => (b.onclick = () => sendChat(b.textContent.slice(1).trim())));
+    $("#hist-link") && ($("#hist-link").onclick = () => chatHistory());
   } else p.chat.messages.forEach((m) => msgs.appendChild(msgEl(m)));
   if (state.busy) setBusy(true);
   msgs.scrollTop = msgs.scrollHeight;
@@ -1737,6 +1744,30 @@ function tabChat() {
     if (e.key === "Escape" && state.busy) { e.preventDefault(); stopChat(); }
   };
   $("#send").onclick = () => (state.busy ? stopChat() : sendChat(ta.value));
+}
+// Earlier conversations about this paper (New chat keeps them): open one to read or continue it, or delete it
+function chatHistory() {
+  const p = state.paper, msgs = $("#msgs"); if (!msgs) return;
+  if (state.busy) return toast("Wait for the answer to finish first");
+  const arch = p.chat.archive || [];
+  msgs.innerHTML = `<div class="hist"><div class="hist-head"><button class="tb" id="hist-back" title="Back to the current chat">←</button><b>Earlier chats</b></div>
+    ${arch.length ? arch.map((c) => `<div class="hist-item" data-id="${esc(c.id)}"><button class="hist-open"><span class="hist-t">${esc(c.title || "(a quoted passage)")}</span>
+      <span class="hist-m">${c.n} question${c.n === 1 ? "" : "s"} · ${ago(c.ts)}</span></button><button class="tb hist-del" title="Delete this chat">${ICON.close}</button></div>`).join("")
+      : `<div class="muted hist-empty">No earlier chats yet. New chat (in the ⋮ menu) keeps the current one here.</div>`}</div>`;
+  $("#hist-back").onclick = () => tabChat();
+  $$(".hist-item", msgs).forEach((it) => {
+    $(".hist-open", it).onclick = async () => {
+      const r = await api.post(`/api/chat/${p.id}/open`, { id: it.dataset.id });
+      if (r.error) return toast(r.error);
+      p.chat = r; tabChat();
+    };
+    $(".hist-del", it).onclick = async () => {
+      if (!confirm("Delete this chat? It can't be brought back.")) return;
+      const r = await api.post(`/api/chat/${p.id}/forget`, { id: it.dataset.id });
+      if (r.error) return toast(r.error);
+      p.chat = r; chatHistory();
+    };
+  });
 }
 // while an answer streams, Send becomes Stop (Esc works too); Stop ends Claude Code and keeps what came so far
 function setBusy(on) {

@@ -150,6 +150,99 @@ def _digest(x):
     return hashlib.sha256(json.dumps(x, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
 
 
+# Chat history: chat.json holds the conversation in progress ("messages") and earlier ones ("archive", newest
+# first). New chat moves the current one into the archive; any archived one can be opened again. Each
+# conversation has an id, the same on the server and the Mac, so local mode's chats can be merged in.
+CHAT_KEEP = 100  # archived conversations kept per paper
+
+
+def conv_id(msgs, cid=None):
+    if cid:
+        return cid
+    if not msgs:
+        return None
+    m = msgs[0]  # old chats have no id: derive one both machines agree on
+    return "c" + _digest("%s|%s" % (m.get("ts", 0), m.get("text", "")))[:12]
+
+
+def chat_convs(chat):
+    """Every conversation in a chat.json, the current one first: [{id, messages, session_id, ts}]."""
+    out = []
+    if chat.get("messages"):
+        out.append({"id": conv_id(chat["messages"], chat.get("id")), "messages": chat["messages"],
+                    "session_id": chat.get("session_id"), "current": True})
+    for c in chat.get("archive") or []:
+        if c.get("messages"):
+            out.append({**c, "id": conv_id(c["messages"], c.get("id"))})
+    return out
+
+
+def archive_current(chat):
+    """Move the conversation in progress into the archive (New chat, or opening an older one)."""
+    msgs = chat.get("messages") or []
+    if msgs:
+        chat.setdefault("archive", []).insert(0, {"id": conv_id(msgs, chat.get("id")), "messages": msgs,
+                                                  "session_id": chat.get("session_id"), "ts": msgs[-1].get("ts", 0)})
+        del chat["archive"][CHAT_KEEP:]
+    chat["messages"], chat["session_id"] = [], None
+    chat.pop("id", None)
+    return chat
+
+
+def chat_summary(chat):
+    """The chat for the reader: the whole current conversation, and one line for each archived one."""
+    out = {k: v for k, v in chat.items() if k != "archive"}
+    out["archive"] = [{"id": c["id"], "ts": c.get("ts") or c["messages"][-1].get("ts", 0),
+                       "title": next((m.get("text") or m.get("quote") or "" for m in c["messages"] if m.get("role") == "user"), "")[:140],
+                       "n": sum(1 for m in c["messages"] if m.get("role") == "user")}
+                      for c in chat_convs(chat) if not c.get("current")]
+    out["archive"].sort(key=lambda c: -c["ts"])
+    return out
+
+
+def merge_chats(d, convs):
+    """Server side: add local mode's conversations to this paper's chat. One continued here and there is kept
+    twice; one only extended in local mode takes the new messages."""
+    cf = os.path.join(d, "chat.json")
+    chat = read_json(cf, {"messages": []})
+    key = lambda m: (m.get("role"), m.get("ts"), m.get("text"))
+    for c in convs:
+        msgs = [m for m in (c.get("messages") or []) if isinstance(m, dict)]
+        cid = conv_id(msgs, c.get("id"))
+        if not msgs or not cid:
+            continue
+        cur = chat_convs(chat)
+        ex = next((x for x in cur if x["id"] == cid), None)
+        if ex:
+            old = ex["messages"]
+            if [key(m) for m in msgs[:len(old)]] != [key(m) for m in old]:
+                cid = cid + "-" + _digest(str([key(m) for m in msgs]))[:6]  # went different ways: keep both
+                if any(x["id"] == cid for x in cur):
+                    continue
+                ex = None
+            elif len(msgs) <= len(old):
+                continue  # nothing new
+        if ex and ex.get("current"):
+            chat["messages"], chat["id"] = msgs, cid
+        elif ex:
+            for a in chat.get("archive", []):
+                if conv_id(a.get("messages") or [], a.get("id")) == cid:
+                    a.update({"id": cid, "messages": msgs, "ts": msgs[-1].get("ts", 0)})
+        elif not chat.get("messages"):
+            chat.update({"messages": msgs, "id": cid, "session_id": None})
+        else:
+            chat.setdefault("archive", []).append({"id": cid, "messages": msgs, "session_id": None,
+                                                   "ts": msgs[-1].get("ts", 0)})
+            chat["archive"].sort(key=lambda a: -a.get("ts", 0))
+            del chat["archive"][CHAT_KEEP:]
+    write_json(cf, chat)
+
+
+def chat_digests(d):
+    return {c["id"]: _digest([(m.get("role"), m.get("ts"), m.get("text")) for m in c["messages"]])
+            for c in chat_convs(read_json(os.path.join(d, "chat.json"), {"messages": []}))}
+
+
 def merge_in(body):
     """Server side: apply one paper's changes from local mode."""
     pid = safe_id(str(body.get("id", "")))
@@ -200,6 +293,8 @@ def merge_in(body):
             pf = os.path.join(d, "position.json")
             if pos.get("t", 0) > read_json(pf, {}).get("t", 0):
                 write_json(pf, pos)
+        if isinstance(body.get("chats"), list):
+            merge_chats(d, body["chats"])
     return {"ok": True, "id": pid}
 
 
@@ -269,8 +364,10 @@ def _local_changes(pid, p, d, st):
     nf = os.path.join(d, "notes.md")
     notes = open(nf).read() if os.path.exists(nf) else ""
     pos = read_json(os.path.join(d, "position.json"), None) or {}
+    chats = chat_digests(d)
     return ({k: p.get(k) for k in SYNC_FIELDS} != st.get("fields") or anns != st.get("ann", {}) or
-            _digest(notes) != st.get("notes", _digest("")) or pos.get("t", 0) > st.get("pos_t", 0))
+            _digest(notes) != st.get("notes", _digest("")) or pos.get("t", 0) > st.get("pos_t", 0) or
+            any(st.get("chat", {}).get(i) != v for i, v in chats.items()))
 
 
 def sync_down(base="http://localhost:8787", say=print):
@@ -315,7 +412,7 @@ def sync_down(base="http://localhost:8787", say=print):
         pos = read_json(os.path.join(d, "position.json"), None) or {}
         state[pid] = {"fields": {k: rp.get(k) for k in SYNC_FIELDS}, "ann": anns,
                       "notes": _digest(open(nf).read() if os.path.exists(nf) else ""), "pos_t": pos.get("t", 0),
-                      "files": item["files"]}
+                      "chat": chat_digests(d), "files": item["files"]}
         if new:
             got.append(rp.get("title") or pid)
     for pid in [i for i in db["papers"] if i not in remote_ids]:
@@ -375,7 +472,14 @@ def sync_up(base="http://localhost:8787"):
                 body["notes"], body["notes_base"] = notes, st.get("notes", "")
             if pos and pos.get("t", 0) > st.get("pos_t", 0):
                 body["position"] = pos
-            if not (body["fields"] or body["annotations"] or body["deleted"] or "notes" in body or "position" in body):
+            chats = chat_digests(d)
+            seen_chat = st.get("chat", {})
+            if any(seen_chat.get(i) != v for i, v in chats.items()):
+                body["chats"] = [{"id": c["id"], "messages": c["messages"]}
+                                 for c in chat_convs(read_json(os.path.join(d, "chat.json"), {"messages": []}))
+                                 if seen_chat.get(c["id"]) != chats[c["id"]]]
+            if not (body["fields"] or body["annotations"] or body["deleted"] or "notes" in body or "position" in body
+                    or "chats" in body):
                 continue
             try:
                 if not call("/api/brief/" + urllib.parse.quote(pid)).get("known"):  # not in the library there yet
@@ -394,7 +498,7 @@ def sync_up(base="http://localhost:8787"):
                 failed.append("%s (%s)" % (p.get("title") or pid, e))
                 continue
             state[pid] = {"fields": fields, "ann": {i: _digest(a) for i, a in anns.items()}, "notes": _digest(notes),
-                          "pos_t": (pos or {}).get("t", 0), "files": st.get("files", {})}
+                          "pos_t": (pos or {}).get("t", 0), "chat": chats, "files": st.get("files", {})}
             write_json(SYNC_STATE, state)
             sent.append(p.get("title") or pid)
         return {"sent": sent, "failed": failed}
@@ -1693,7 +1797,7 @@ class Handler(SimpleHTTPRequestHandler):
                     host = (self.headers.get("Host") or "localhost").rsplit(":", 1)[0]
                     p["web_origin"] = "http://%s:%d" % (host if host in ("localhost", "127.0.0.1") else "localhost", WEB_PORT)
                 p["comments"] = read_json(os.path.join(d, "comments.json"), [])
-                p["chat"] = read_json(os.path.join(d, "chat.json"), {"messages": []})
+                p["chat"] = chat_summary(read_json(os.path.join(d, "chat.json"), {"messages": []}))
                 p["annotations"] = read_json(os.path.join(d, "annotations.json"), [])
                 p["position"] = read_json(os.path.join(d, "position.json"), None)  # where you left off reading
                 p["has_text"] = os.path.exists(os.path.join(d, "paper.txt"))
@@ -2129,9 +2233,28 @@ class Handler(SimpleHTTPRequestHandler):
                     proc.kill()
                 return self.send_json({"ok": True})
             m = re.fullmatch(r"/api/chat/(.+)/reset", path)
-            if m:
-                write_json(os.path.join(paper_dir(safe_id(m.group(1))), "chat.json"), {"messages": []})
-                return self.send_json({"ok": True})
+            if m:  # New chat: the current conversation goes into the history
+                cf = os.path.join(paper_dir(safe_id(m.group(1))), "chat.json")
+                with _lock:
+                    chat = archive_current(read_json(cf, {"messages": []}))
+                    write_json(cf, chat)
+                return self.send_json(chat_summary(chat))
+            m = re.fullmatch(r"/api/chat/(.+)/(open|forget)", path)
+            if m:  # open an earlier conversation (the current one goes into the history), or delete one
+                cf = os.path.join(paper_dir(safe_id(m.group(1))), "chat.json")
+                cid = str(body.get("id") or "")
+                with _lock:
+                    chat = read_json(cf, {"messages": []})
+                    arch = chat.get("archive") or []
+                    i = next((k for k, a in enumerate(arch) if conv_id(a.get("messages") or [], a.get("id")) == cid), None)
+                    if i is None:
+                        return self.send_json({"error": "That conversation is no longer here"}, 404)
+                    a = arch.pop(i)
+                    if m.group(2) == "open":
+                        archive_current(chat)
+                        chat.update({"messages": a.get("messages") or [], "session_id": a.get("session_id"), "id": cid})
+                    write_json(cf, chat)
+                return self.send_json(chat_summary(chat))
             m = re.fullmatch(r"/api/chat/(.+)", path)
             if m:
                 return self.stream_chat(safe_id(m.group(1)), body)
@@ -2242,6 +2365,7 @@ class Handler(SimpleHTTPRequestHandler):
             chat["messages"].append({"role": "user", "text": question, "quote": quote, "refs": ref_meta, "ts": int(time.time())})
             chat["messages"].append({"role": "assistant", "text": "".join(answer), "tools": tools, "ts": int(time.time()),
                                      **({"stopped": True} if stopped else {})})
+            chat["id"] = conv_id(chat["messages"], chat.get("id"))
             write_json(chat_file, chat)
         send("done", {"session_id": sid, "stopped": stopped})
 
